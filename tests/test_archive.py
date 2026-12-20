@@ -2,6 +2,7 @@ import datetime
 import io
 import os
 import unittest
+import zlib
 
 from c64os_util.car import (
     ArchiveDirectory,
@@ -159,11 +160,52 @@ class TestArchive(unittest.TestCase):
         archive.rm("root", sep="/", recursive=True)
         assert archive.root is None
 
+    def test_record_header_matches_reference(self):
+        record = ArchiveDirectory(name="test")
+        record.append(ArchiveFile(name="untitled.t"))
+        with open(os.path.join("tests", "data", "test.car"), "rb") as source:
+            source.seek(48)
+            expected = source.read(22)
+        with io.BytesIO() as buffer:
+            record.header.serialize(buffer)
+            self.assertEqual(buffer.getvalue(), expected)
+
     def test_deserialize(self):
         path = os.path.join("tests", "data", "test.car")
         with open(path, "rb") as f:
             archive = C64Archive.deserialize(f)
+        self.assertEqual(archive.header.version, 2)
         self._assert_archive(archive)
+
+    def test_version_three_checksum(self):
+        archive = self._create_archive()
+        archive.root = ArchiveFile(name="example")
+        archive.root.write(b"payload")
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = buffer.getvalue()
+        self.assertEqual(data[11], 3)
+        self.assertEqual(int.from_bytes(data[-4:], "little"), zlib.crc32(data[:-4]))
+        restored = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual(restored.header.version, 3)
+        self.assertEqual(restored.root.getvalue(), b"payload")
+        damaged = bytearray(data)
+        damaged[-5] ^= 1
+        for invalid in (damaged, data[:-1], data[:-4]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    C64Archive.deserialize(io.BytesIO(invalid))
+
+    def test_version_two_round_trip(self):
+        path = os.path.join("tests", "data", "test.car")
+        with open(path, "rb") as source:
+            archive = C64Archive.deserialize(source)
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = buffer.getvalue()
+        self.assertEqual(data[11], 2)
+        self.assertEqual(len(data), 94)
+        self._assert_archive(C64Archive.deserialize(io.BytesIO(data)))
 
     def test_serialize(self):
         archive = self._create_archive()

@@ -3,8 +3,10 @@ High-level API for working with C64 Archives.
 """
 
 import datetime
+import io
 import os
 import typing
+import zlib
 
 from ..util import copy_buffer
 from .common import CarArchiveType, CarCompressionType, CarRecordType
@@ -326,9 +328,14 @@ class C64Archive:
 
         :param buffer: The buffer into which to write.
         """
-        self.header.serialize(buffer)
-        if self.root is not None:
-            self.root.serialize(buffer)
+        with io.BytesIO() as contents:
+            self.header.serialize(contents)
+            if self.root is not None:
+                self.root.serialize(contents)
+            payload = contents.getvalue()
+        buffer.write(payload)
+        if self.header.version == 3:
+            buffer.write(zlib.crc32(payload).to_bytes(4, "little"))
 
     @staticmethod
     def deserialize(buffer: typing.BinaryIO) -> "C64Archive":
@@ -338,11 +345,26 @@ class C64Archive:
         :param buffer: The buffer from which to read.
         :return: The parsed archive object.
         """
-        header = ArchiveHeader.deserialize(buffer)
+        payload = buffer.read()
+        if len(payload) < 48:
+            raise ValueError("truncated CAR header")
+        version = payload[11]
+        if version == 3:
+            if len(payload) < 52:
+                raise ValueError("missing CAR checksum")
+            expected = int.from_bytes(payload[-4:], "little")
+            if zlib.crc32(payload[:-4]) != expected:
+                raise ValueError("CAR checksum mismatch")
+            payload = payload[:-4]
+        contents = io.BytesIO(payload)
+        header = ArchiveHeader.deserialize(contents)
         archive = C64Archive(
             archive_type=header.archive_type,
             timestamp=header.timestamp.to_datetime(),
             note=header.note,
         )
-        archive.root = ArchiveRecord.deserialize(buffer)
+        archive.header = header
+        archive.root = ArchiveRecord.deserialize(contents)
+        if version == 3 and contents.tell() != len(payload):
+            raise ValueError("unexpected data after CAR root record")
         return archive

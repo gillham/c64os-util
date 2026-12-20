@@ -181,13 +181,14 @@ class ArchiveHeader:
 
     MAX_NOTE_SIZE = 31
     CAR_MAGIC = "C64Archive"
-    CAR_VERSION = 2
+    CAR_VERSION = 3
 
     def __init__(
         self,
         archive_type: CarArchiveType = CarArchiveType.GENERAL,
         timestamp: datetime.datetime = datetime.datetime.utcnow(),
         note: str = "",
+        version: int = CAR_VERSION,
     ):
         """
         Create a new archive header object.
@@ -195,8 +196,12 @@ class ArchiveHeader:
         :param archive_type: The type of archive to create.
         :param timestamp: The archive creation timestamp.
         :param note: A message to store in the archive 'note' field.
+        :param version: The CAR format version (2 or 3).
         """
         assert len(note) <= ArchiveHeader.MAX_NOTE_SIZE
+        if version not in (2, ArchiveHeader.CAR_VERSION):
+            raise ValueError(f"unsupported CAR version: {version}")
+        self.version = version
         self.archive_type = archive_type
         self.timestamp = ArchiveTimestamp.from_datetime(timestamp)
         self.note = note
@@ -257,7 +262,7 @@ class ArchiveHeader:
         """
         self.archive_type.serialize(buffer)
         buffer.write(ArchiveHeader.CAR_MAGIC.encode(LC_CODEC))
-        buffer.write(ArchiveHeader.CAR_VERSION.to_bytes(1, "little"))
+        buffer.write(self.version.to_bytes(1, "little"))
         self.timestamp.serialize(buffer)
         note_bytes = self.note.encode(LC_CODEC)
         note_bytes = note_bytes.ljust(ArchiveHeader.MAX_NOTE_SIZE, b"\0")
@@ -279,7 +284,9 @@ class ArchiveHeader:
         note_buff = buffer.read(ArchiveHeader.MAX_NOTE_SIZE)
         note = note_buff.rstrip(b"\0").decode(LC_CODEC)
         assert magic == ArchiveHeader.CAR_MAGIC
-        assert version == ArchiveHeader.CAR_VERSION
         return ArchiveHeader(
-            archive_type=archive_type, timestamp=timestamp.to_datetime(), note=note
+            archive_type=archive_type,
+            timestamp=timestamp.to_datetime(),
+            note=note,
+            version=version,
         )
