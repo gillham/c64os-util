@@ -17,7 +17,7 @@ def _create_parser(subparsers):
         "file",
         type=str,
         nargs="+",
-        help="path to file or directory to be added to archive",
+        help="input paths; ,prg/,seq suffixes set type and are stripped from names",
     )
     subparser.add_argument(
         "-o",
@@ -33,6 +33,9 @@ def _create_parser(subparsers):
         help="set the archive type (default: general)",
     )
     subparser.add_argument("--note", type=str, help="set the archive note field")
+    subparser.add_argument(
+        "--root-name", type=str, help="override the top-level file or directory name"
+    )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
         "-s",
@@ -40,7 +43,7 @@ def _create_parser(subparsers):
         dest="file_type",
         action="store_const",
         const=CarRecordType.SEQFILE,
-        help="add files using the SEQ type (default)",
+        help="default to SEQ for files without a ,prg/,seq suffix (default)",
     )
     group.add_argument(
         "-p",
@@ -48,7 +51,7 @@ def _create_parser(subparsers):
         dest="file_type",
         action="store_const",
         const=CarRecordType.PRGFILE,
-        help="add files using the PRG type",
+        help="default to PRG for files without a ,prg/,seq suffix",
     )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
@@ -246,11 +249,16 @@ def _list_parser(subparsers):
     subparser.add_argument(
         "base",
         type=str,
+        nargs="?",
         default="",
         help="base starting path within the archive (defaults to root)",
     )
     subparser.add_argument(
-        "-n", "--depth", type=int, default=-1, help="limit list to n directories deep"
+        "-n",
+        "--depth",
+        type=int,
+        default=-1,
+        help="levels below the starting record (0: start only; -1: unlimited)",
     )
     subparser.set_defaults(subcmd="list")
 

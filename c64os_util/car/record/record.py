@@ -50,7 +50,11 @@ class ArchiveRecord(abc.ABC):
 
         :param value: The new record name.
         """
-        assert len(value) <= ArchiveRecordHeader.MAX_NAME_SIZE
+        if len(value) > ArchiveRecordHeader.MAX_NAME_SIZE:
+            raise ValueError(
+                f"record name is longer than {ArchiveRecordHeader.MAX_NAME_SIZE} "
+                f"characters: {value!r}"
+            )
         self._name = value
 
     @property
@@ -221,7 +225,9 @@ class ArchiveDirectory(ArchiveRecord, list):
     in a filesystem, archive directories can contain files or other (nested)
     directories. In an archive, a directory cannot have more than one entry
     with the same name (names must be unique among children) -- even if one of
-    those entries is a directory and the other is a file.
+    those entries is a directory and the other is a file. The one exception is a
+    SCRATCH record, which can share its name with another entry: the archive then
+    deletes the old file before installing the new one.
 
     ArchiveDirectory is a list; children can be directly inserted or removed.instance
     Inserting a new child can raise a ValueError if the directory already has
@@ -284,14 +290,18 @@ class ArchiveDirectory(ArchiveRecord, list):
 
     def get_child(self, name: str) -> typing.Optional[ArchiveRecord]:
         """
-        Get a child record by name.
+        Get a child record by name. If a SCRATCH record shares its name with another
+        record, the other record is returned.
 
         :return: The child record, or None if no children exist by that name.
         """
+        scratch = None
         for child in self:
             if child.name == name:
-                return child
-        return None
+                if child.record_type != CarRecordType.SCRATCH:
+                    return child
+                scratch = child
+        return scratch
 
     def keys(self):
         """
@@ -391,12 +401,15 @@ class ArchiveDirectory(ArchiveRecord, list):
         """
         if not isinstance(record, ArchiveRecord):
             raise ValueError("a directory can only contain files or other directories")
-        child = self.get_child(record.name)
-        if child is not None:
-            raise ValueError(
-                "a directory or file already exists in "
-                f"{self.name} with name {child.name}"
-            )
+        is_scratch = record.record_type == CarRecordType.SCRATCH
+        for child in self:
+            if child.name != record.name:
+                continue
+            if (child.record_type == CarRecordType.SCRATCH) == is_scratch:
+                raise ValueError(
+                    "a directory or file already exists in "
+                    f"{self.name} with name {child.name}"
+                )
         return record
 
     def merge(self, other: "ArchiveDirectory"):
@@ -411,6 +424,12 @@ class ArchiveDirectory(ArchiveRecord, list):
             try:
                 self_child = self[child.name]
             except KeyError:
+                self.append(child)
+                continue
+            if (
+                self_child.record_type == CarRecordType.SCRATCH
+                and child.record_type != CarRecordType.SCRATCH
+            ):
                 self.append(child)
                 continue
             if not isinstance(child, ArchiveDirectory):

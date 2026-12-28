@@ -2,6 +2,7 @@ import datetime
 import io
 import os
 import unittest
+import zlib
 
 from c64os_util.car import (
     ArchiveDirectory,
@@ -34,6 +35,32 @@ class TestArchive(unittest.TestCase):
         assert root["bar"] != root["foo"]
         with self.assertRaises(ValueError):
             root.append(ArchiveDirectory("bar"))
+
+    def test_scratch_can_share_name(self):
+        scratch = ArchiveFile(name="foo.t", file_type=CarRecordType.SCRATCH)
+        new = ArchiveFile(name="foo.t")
+        archive = self._create_archive()
+        archive.root = ArchiveDirectory(name="root")
+        archive.root.append(scratch)
+        self.assertIs(archive.root["foo.t"], scratch)
+        archive.root.append(new)
+        self.assertIs(archive.root["foo.t"], new)
+        for file_type in (CarRecordType.SCRATCH, CarRecordType.PRGFILE):
+            with self.assertRaises(ValueError):
+                archive.root.append(ArchiveFile(name="foo.t", file_type=file_type))
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            restored = C64Archive.deserialize(io.BytesIO(buffer.getvalue()))
+        self.assertEqual(
+            [record.file_type for record in restored.root],
+            [CarRecordType.SCRATCH, CarRecordType.SEQFILE],
+        )
+        merged = ArchiveDirectory(name="root")
+        merged.merge(archive.root)
+        self.assertEqual(len(merged), 2)
+        archive.rm("root/foo.t", sep="/")
+        self.assertEqual(len(archive.root), 1)
+        self.assertIs(archive.root[0], scratch)
 
     def test_merge(self):
         a = ArchiveDirectory(name="root")
@@ -159,11 +186,81 @@ class TestArchive(unittest.TestCase):
         archive.rm("root", sep="/", recursive=True)
         assert archive.root is None
 
+    def test_record_header_matches_reference(self):
+        record = ArchiveDirectory(name="test")
+        record.append(ArchiveFile(name="untitled.t"))
+        with open(os.path.join("tests", "data", "test.car"), "rb") as source:
+            source.seek(48)
+            expected = source.read(22)
+        with io.BytesIO() as buffer:
+            record.header.serialize(buffer)
+            self.assertEqual(buffer.getvalue(), expected)
+
     def test_deserialize(self):
         path = os.path.join("tests", "data", "test.car")
         with open(path, "rb") as f:
             archive = C64Archive.deserialize(f)
+        self.assertEqual(archive.header.version, 2)
         self._assert_archive(archive)
+
+    def test_version_three_checksum(self):
+        archive = self._create_archive()
+        archive.root = ArchiveFile(name="example")
+        archive.root.write(b"payload")
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = buffer.getvalue()
+        self.assertEqual(data[11], 3)
+        self.assertEqual(int.from_bytes(data[-4:], "little"), zlib.crc32(data[:-4]))
+        restored = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual(restored.header.version, 3)
+        self.assertEqual(restored.root.getvalue(), b"payload")
+        damaged = bytearray(data)
+        damaged[-5] ^= 1
+        for invalid in (damaged, data[:-1], data[:-4]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    C64Archive.deserialize(io.BytesIO(invalid))
+
+    def test_note_ends_at_first_nul(self):
+        # Header copied from the C64 OS 1.09 update archive, which has stale bytes
+        # after the note's terminator.
+        data = b"\x02\xc364\xc1RCHIVE\x03\x7e\x07\x17\x02\x24"
+        data += b"\xc364 \xcf\xd3 V1.09 \xd5PDATE\0NS/\xc9MAGE \xd6I"
+        self.assertEqual(len(data), 48)
+        data += b"S\0\0\0\0" + b"EXAMPLE".ljust(16, b"\xa0") + b"\0"
+        data += zlib.crc32(data).to_bytes(4, "little")
+        archive = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual(archive.header.note, "C64 OS v1.09 Update")
+        self.assertEqual(archive.root.name, "example")
+
+    def test_length_limits(self):
+        archive = self._create_archive()
+        archive.header.note = "n" * 31
+        with self.assertRaisesRegex(ValueError, "note is longer than 31"):
+            archive.header.note = "n" * 32
+        with self.assertRaisesRegex(ValueError, "note is longer than 31"):
+            C64Archive(note="n" * 32)
+        record = ArchiveFile(name="n" * 16)
+        with self.assertRaisesRegex(ValueError, "name is longer than 16"):
+            record.name = "n" * 17
+        with self.assertRaisesRegex(ValueError, "name is longer than 16"):
+            ArchiveDirectory(name="n" * 17)
+
+    def test_not_an_archive(self):
+        with self.assertRaisesRegex(ValueError, "not a C64 Archive"):
+            C64Archive.deserialize(io.BytesIO(b"# just some text\n" * 10))
+
+    def test_version_two_round_trip(self):
+        path = os.path.join("tests", "data", "test.car")
+        with open(path, "rb") as source:
+            archive = C64Archive.deserialize(source)
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = buffer.getvalue()
+        self.assertEqual(data[11], 2)
+        self.assertEqual(len(data), 94)
+        self._assert_archive(C64Archive.deserialize(io.BytesIO(data)))
 
     def test_serialize(self):
         archive = self._create_archive()
