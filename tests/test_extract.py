@@ -15,6 +15,9 @@ from c64os_util.car.extract import (
     Extractor,
     NameStyle,
     case_collisions,
+    parse_ultimate_file_name,
+    parse_ultimate_name,
+    parse_x00,
     ultimate_name,
 )
 
@@ -161,8 +164,52 @@ class TestExtract(unittest.TestCase):
         for name, expected in cases.items():
             with self.subTest(name=name):
                 self.assertEqual(ultimate_name(name), expected)
+                self.assertEqual(parse_ultimate_name(expected), name)
         with self.assertRaises(ValueError):
             ultimate_name("")
+
+    def test_parse_ultimate_names(self):
+        seq, prg = CarRecordType.SEQFILE, CarRecordType.PRGFILE
+        # host names, and how a Commodore 64 Ultimate listed them
+        cases = {
+            "UP1.REL.seq": ("up1.rel", seq),
+            "UP2.REL{}.seq": ("up2.rel", seq),
+            "UP3{2A}{3F}{3A}{2C}{3D}.seq": ("up3*?:,=", seq),
+            "UP4.PRG": ("up4", prg),
+            "up5lower.seq": ("up5lower", seq),
+            "UP7.PRG.seq": ("up7.prg", seq),
+            "UP8": ("up8", None),
+            "UP9{2A3F}.SEQ": ("up9*?", seq),
+            "UPA.D64{}.seq": ("upa.d64", seq),
+            "HELLO.PRG{}.prg": ("hello.prg", prg),
+            "{C6}OO.seq": ("Foo", seq),
+        }
+        for host, expected in cases.items():
+            with self.subTest(host=host):
+                self.assertEqual(parse_ultimate_file_name(host), expected)
+        self.assertEqual(parse_ultimate_name("DIR.PRG{}"), "dir.prg")
+        self.assertEqual(parse_ultimate_name("DIR.PRG"), "dir.prg")
+        for host in ("A{C}B", "A{B", "caf\u00e9", "A~B", "{00}", "A}B"):
+            with self.subTest(host=host):
+                with self.assertRaisesRegex(ValueError, "Ultimate's format"):
+                    parse_ultimate_name(host)
+        with self.assertRaisesRegex(ValueError, "files of this type"):
+            parse_ultimate_file_name("DATA.usr")
+
+    def test_parse_x00(self):
+        header = b"C64File\0" + b"R\xd3.LIB.R".ljust(17, b"\0") + b"\0"
+        self.assertEqual(
+            parse_x00("rS.lib.r.P01", header + b"data"),
+            ("rS.lib.r", CarRecordType.PRGFILE, b"data"),
+        )
+        self.assertEqual(
+            parse_x00("anything.s00", header), ("rS.lib.r", CarRecordType.SEQFILE, b"")
+        )
+        self.assertIsNone(parse_x00("rS.lib.r.prg", header + b"data"))
+        self.assertIsNone(parse_x00("notes.P00", b"just some text that is long enough"))
+        self.assertIsNone(parse_x00("short.P00", header[:20]))
+        with self.assertRaisesRegex(ValueError, "files of this type"):
+            parse_x00("data.U00", header)
         nested = ArchiveDirectory(name="Help")
         nested.append(make_file("..", b"dots"))
         base = make_archive(

@@ -31,8 +31,18 @@ File types and names
 Files ending in ``,prg`` or ``,seq`` (case insensitive) are stored as PRG or SEQ,
 respectively, without that suffix in the archive. Other files default to SEQ;
 ``--prg`` changes that fallback to PRG. Explicit filename suffixes override the
-fallback. File contents are preserved exactly, including PRG load addresses;
-PC64 P00/S00 headers are not automatically unwrapped.
+fallback. File contents are preserved exactly, including PRG load addresses.
+
+``create`` can also read the other two naming styles that ``extract`` writes, so an
+archive can be extracted, changed and rebuilt in any of them:
+
+* ``--wrap`` reads PC64 ``.P00``/``.S00`` containers. The name and type of each file
+  come from its container, and the 26-byte header is removed. Files which are not
+  containers are read as described above.
+* ``--ultimate`` reads the names of the Ultimate 64 / Commodore 64 Ultimate software
+  IEC drive, for files and directories alike: ``{C6}ILE {CD}ANAGER`` is stored as
+  ``File Manager``, and ``MAIN.O.prg`` as the PRG file ``main.o``. As on the Ultimate
+  itself, letters are unshifted whatever their case on the host.
 
 Archive names must fit the library's 16-byte PETSCII name field. Names that are
 too long or cannot be encoded are rejected rather than silently truncated.

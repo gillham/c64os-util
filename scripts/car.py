@@ -16,7 +16,14 @@ from c64os_util.car import (
     CarArchiveType,
     CarRecordType,
 )
-from c64os_util.car.extract import Existing, Extractor, NameStyle
+from c64os_util.car.extract import (
+    Existing,
+    Extractor,
+    NameStyle,
+    parse_ultimate_file_name,
+    parse_ultimate_name,
+    parse_x00,
+)
 from c64os_util.car.record.header import ArchiveRecordHeader
 from c64os_util.cli import car_parser
 from c64os_util.util import LC_CODEC
@@ -31,6 +38,28 @@ def _record_name(name):
     return name
 
 
+def _read_file(path, args):
+    """
+    Work out the record name, file type and contents that a host file stands for.
+    """
+    data = path.read_bytes()
+    name = path.name
+    if args.wrap:
+        wrapped = parse_x00(name, data)
+        if wrapped is not None:
+            return wrapped
+    if args.ultimate:
+        name, file_type = parse_ultimate_file_name(name)
+        return name, file_type or args.file_type, data
+    for suffix, file_type in (
+        (",prg", CarRecordType.PRGFILE),
+        (",seq", CarRecordType.SEQFILE),
+    ):
+        if name.lower().endswith(suffix):
+            return name[: -len(suffix)], file_type, data
+    return name, args.file_type, data
+
+
 def _collect_record(path, args, output_path, included):
     if output_path is not None and path.resolve() == output_path:
         return None
@@ -42,7 +71,8 @@ def _collect_record(path, args, output_path, included):
     if path.is_symlink():
         raise ValueError(f"symbolic links are not supported: {path}")
     if path.is_dir():
-        record = ArchiveDirectory(name=_record_name(path.name))
+        name = parse_ultimate_name(path.name) if args.ultimate else path.name
+        record = ArchiveDirectory(name=_record_name(name))
         children = list(path.iterdir())
         if args.sort:
             children.sort(key=lambda child: child.name)
@@ -57,19 +87,9 @@ def _collect_record(path, args, output_path, included):
         return record
     if not path.is_file():
         raise ValueError(f"not a regular file or directory: {path}")
-    name = path.name
-    file_type = args.file_type
-    for suffix, record_type in (
-        (",prg", CarRecordType.PRGFILE),
-        (",seq", CarRecordType.SEQFILE),
-    ):
-        if name.lower().endswith(suffix):
-            name = name[: -len(suffix)]
-            file_type = record_type
-            break
+    name, file_type, data = _read_file(path, args)
     record = ArchiveFile(name=_record_name(name), file_type=file_type)
-    with path.open("rb") as source:
-        record.write(source.read())
+    record.write(data)
     included.append(path)
     return record
 

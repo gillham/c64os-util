@@ -38,6 +38,19 @@ def _create_parser(subparsers):
     )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
+        "--wrap",
+        action="store_true",
+        help="read PC64 .P00/.S00 containers (as written by extract --wrap), taking "
+        "each file's name and type from its container",
+    )
+    group.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="read names as the Ultimate 64 / Commodore 64 Ultimate software IEC "
+        "drive stores them (as written by extract --ultimate)",
+    )
+    group = subparser.add_mutually_exclusive_group()
+    group.add_argument(
         "-s",
         "--seq",
         dest="file_type",

@@ -273,6 +273,53 @@ class TestCarCLI(unittest.TestCase):
             result = self.run_car("extract", self.root / "radio.car", "-o", out, option)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_round_trip_in_every_naming_style(self):
+        archive = C64Archive()
+        archive.root = ArchiveDirectory(name="Desktop Designer")
+        help_dir = ArchiveDirectory(name="Help")
+        help_dir.append(ArchiveFile(name=".hidden"))
+        help_dir.append(ArchiveFile(name="hello.prg"))
+        records = [
+            ArchiveFile(name="RS.lib.r", file_type=CarRecordType.PRGFILE),
+            ArchiveFile(name="rS.lib.r", file_type=CarRecordType.PRGFILE),
+            ArchiveFile(name="i2c.lib.cas_fe.r"),
+            help_dir,
+            ArchiveDirectory(name="empty"),
+        ]
+        for index, record in enumerate(records):
+            if isinstance(record, ArchiveFile):
+                record.write(b"C64File\0 is not special here %d" % index)
+            archive.root.append(record)
+        with self.archive.open("wb") as destination:
+            archive.serialize(destination)
+
+        def tree(record):
+            if isinstance(record, ArchiveDirectory):
+                return (record.name, [tree(child) for child in record])
+            return (record.name, record.file_type, record.getvalue())
+
+        for style in ("--wrap", "--ultimate"):
+            with self.subTest(style=style):
+                out = self.root / style
+                result = self.run_car("extract", self.archive, "-o", out, style)
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                rebuilt = self.root / f"{style}.car"
+                (source,) = out.iterdir()
+                result = self.run_car("create", source, "-o", rebuilt, style)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with rebuilt.open("rb") as stream:
+                    again = C64Archive.deserialize(stream)
+
+                def by_name(record):
+                    name, *rest = tree(record)
+                    if isinstance(record, ArchiveDirectory):
+                        rest = [sorted(by_name(child) for child in record)]
+                    return (name, *map(repr, rest))
+
+                self.assertEqual(by_name(again.root), by_name(archive.root))
+        result = self.run_car("create", self.root, "--wrap", "--ultimate")
+        self.assertEqual(result.returncode, 2)
+
     def test_extract_warnings(self):
         archive = C64Archive(archive_type=CarArchiveType.INSTALL)
         archive.root = ArchiveDirectory(name="b 1.01  <- 1.0")

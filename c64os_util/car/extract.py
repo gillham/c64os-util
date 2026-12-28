@@ -1,5 +1,6 @@
 """
-Extracting archives onto a host file system.
+Extracting archives onto a host file system, and the conventions for naming C64 files
+there (which are also needed to read such files back into an archive).
 
 Extraction is planned first and carried out second, so that a problem (an existing
 file, an unusable name) is reported before anything has been written.
@@ -30,6 +31,10 @@ ULTIMATE_FORBIDDEN = frozenset(b':/\\*"<>?')
 #: A name ending in one of these gets ``{}`` appended, so that the ending is not taken
 #: for the file type.
 ULTIMATE_TYPE_ENDINGS = (".PRG", ".SEQ", ".USR", ".REL")
+ULTIMATE_FILE_PATTERN = re.compile(r"^(?P<stem>.+)\.(?P<type>prg|seq|usr|rel)$", re.I)
+ULTIMATE_TOKEN_PATTERN = re.compile(
+    r"\{(?P<hex>(?:[0-9A-Fa-f]{2})*)\}|(?P<char>.)", re.S
+)
 
 
 class NameStyle(enum.Enum):
@@ -115,6 +120,79 @@ def ultimate_name(name: str) -> str:
     if result.endswith(ULTIMATE_TYPE_ENDINGS):
         result += "{}"
     return result
+
+
+def parse_ultimate_name(host: str) -> str:
+    """
+    Convert a name in the form used by the Ultimate's software IEC drive back to a
+    record name. This is the reverse of :func:`ultimate_name`, and reads names the way
+    the Ultimate's firmware does: letters are unshifted whatever their case.
+
+    :param host: The host name, without a file type extension.
+    :return: The record name.
+    :raises: ValueError
+    """
+    codes = bytearray()
+    for token in ULTIMATE_TOKEN_PATTERN.finditer(host):
+        if token["char"] is None:
+            codes += bytes.fromhex(token["hex"])
+            continue
+        code = ord(token["char"].upper())
+        if not 0x20 <= code < 0x60:
+            raise ValueError(f"not a name in the Ultimate's format: {host!r}")
+        codes.append(code)
+    try:
+        return codes.decode(LC_CODEC)
+    except UnicodeDecodeError as error:
+        raise ValueError(f"not a name in the Ultimate's format: {host!r}") from error
+
+
+def parse_ultimate_file_name(
+    host: str,
+) -> typing.Tuple[str, typing.Optional[CarRecordType]]:
+    """
+    Convert the name of a file as stored by the Ultimate's software IEC drive back to
+    a record name and file type.
+
+    :param host: The host file name.
+    :return: The record name, and the file type (None if the name has no extension).
+    :raises: ValueError
+    """
+    match = ULTIMATE_FILE_PATTERN.match(host)
+    if match is None:
+        return parse_ultimate_name(host), None
+    types = {ending: file_type for file_type, ending in ULTIMATE_EXTENSIONS.items()}
+    file_type = types.get("." + match["type"].lower())
+    if file_type is None:
+        raise ValueError(f"archives cannot hold files of this type: {host!r}")
+    return parse_ultimate_name(match["stem"]), file_type
+
+
+def parse_x00(
+    host: str, data: bytes
+) -> typing.Optional[typing.Tuple[str, CarRecordType, bytes]]:
+    """
+    Read a PC64 (``.P00``/``.S00``) container.
+
+    :param host: The host file name.
+    :param data: The contents of the host file.
+    :return: The record name, file type and file contents; or None if this is not a
+        PC64 container.
+    :raises: ValueError
+    """
+    match = X00_PATTERN.match(host)
+    if match is None or len(data) < X00_HEADER_SIZE or not data.startswith(X00_MAGIC):
+        return None
+    types = {letter: file_type for file_type, letter in X00_LETTERS.items()}
+    file_type = types.get(match["letter"].upper())
+    if file_type is None:
+        raise ValueError(f"archives cannot hold files of this type: {host!r}")
+    name_bytes = data[len(X00_MAGIC) :][:X00_NAME_SIZE].split(b"\0", 1)[0]
+    try:
+        name = name_bytes.decode(LC_CODEC)
+    except UnicodeDecodeError as error:
+        raise ValueError(f"unreadable C64 name inside {host!r}") from error
+    return name, file_type, data[X00_HEADER_SIZE:]
 
 
 def x00_header(name: str) -> bytes:
