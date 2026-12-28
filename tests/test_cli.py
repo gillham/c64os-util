@@ -141,7 +141,7 @@ class TestCarCLI(unittest.TestCase):
 
     def test_list_with_limited_output_encoding(self):
         archive = C64Archive()
-        archive.root = ArchiveFile(name=b"IO\xa4I2C.S".decode("petscii_c64en_lc"))
+        archive.root = ArchiveFile(name=b"IO\xe4I2C.S".decode("petscii_c64en_lc"))
         with self.archive.open("wb") as destination:
             archive.serialize(destination)
         with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):
@@ -166,6 +166,15 @@ class TestCarCLI(unittest.TestCase):
         self.assertEqual(
             archive.root["abcdefghijklmnop"].getvalue(), source.read_bytes()
         )
+
+    def test_underscore_filename(self):
+        (self.app / "i2c.lib.cas_fe.r,prg").write_bytes(b"\x00\x20\x60")
+        archive = self.create()
+        self.assertIn("i2c.lib.cas_fe.r", archive.root)
+        self.assertIn(b"I2C.LIB.CAS\xa4FE.R", self.archive.read_bytes())
+        result = self.run_car("list", self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"fmradio/i2c.lib.cas_fe.r", result.stdout)
 
     def test_remove_files_and_output_inside_input(self):
         self.archive = self.app / "radio.car"
