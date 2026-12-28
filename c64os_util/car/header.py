@@ -3,6 +3,7 @@ Classes and methods related to the archive header.
 """
 
 import datetime
+import io
 import typing
 
 from ..util import LC_CODEC
@@ -198,7 +199,6 @@ class ArchiveHeader:
         :param note: A message to store in the archive 'note' field.
         :param version: The CAR format version (2 or 3).
         """
-        assert len(note) <= ArchiveHeader.MAX_NOTE_SIZE
         if version not in (2, ArchiveHeader.CAR_VERSION):
             raise ValueError(f"unsupported CAR version: {version}")
         self.version = version
@@ -252,6 +252,11 @@ class ArchiveHeader:
         Set the note.
         :param value: The new note.
         """
+        if len(value) > ArchiveHeader.MAX_NOTE_SIZE:
+            raise ValueError(
+                f"archive note is longer than {ArchiveHeader.MAX_NOTE_SIZE} "
+                f"characters: {value!r}"
+            )
         self._note = value
 
     def serialize(self, buffer: typing.BinaryIO):
@@ -277,14 +282,15 @@ class ArchiveHeader:
         :param buffer: The buffer from which to read.
         :return: The parsed header object.
         """
-        archive_type = CarArchiveType.deserialize(buffer)
-        magic = buffer.read(10).decode(LC_CODEC)
+        type_buff = buffer.read(1)
+        if buffer.read(10) != ArchiveHeader.CAR_MAGIC.encode(LC_CODEC):
+            raise ValueError("not a C64 Archive (CAR) file")
+        archive_type = CarArchiveType.deserialize(io.BytesIO(type_buff))
         version = int.from_bytes(buffer.read(1), "little")
         timestamp = ArchiveTimestamp.deserialize(buffer)
         note_buff = buffer.read(ArchiveHeader.MAX_NOTE_SIZE)
         # the note is NUL-terminated; stale bytes may follow the terminator
         note = note_buff.split(b"\0", 1)[0].decode(LC_CODEC)
-        assert magic == ArchiveHeader.CAR_MAGIC
         return ArchiveHeader(
             archive_type=archive_type,
             timestamp=timestamp.to_datetime(),

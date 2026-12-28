@@ -140,7 +140,10 @@ def do_list(args):
         raise ValueError("depth must be -1 (unlimited) or nonnegative")
     with open(args.archive, "rb") as source:
         archive = C64Archive.deserialize(source)
-    record = archive.ls(args.base, sep="/") if args.base else archive.root
+    try:
+        record = archive.ls(args.base, sep="/") if args.base else archive.root
+    except (ValueError, KeyError) as error:
+        raise ValueError(f"path not found in archive: {args.base}") from error
     if record is None:
         raise ValueError("archive has no root record")
     # PETSCII names can contain characters the output encoding lacks (e.g. cp1252
@@ -194,11 +197,12 @@ def main():
         OSError,
         ValueError,
         KeyError,
-        AssertionError,
         EOFError,
         OverflowError,
     ) as error:
-        parser.exit(1, f"{parser.prog}: error: {error or 'invalid archive input'}\n")
+        parser.exit(
+            1, f"{parser.prog}: error: {str(error) or 'invalid archive input'}\n"
+        )
 
 
 if __name__ == "__main__":

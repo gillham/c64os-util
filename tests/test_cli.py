@@ -215,6 +215,23 @@ class TestCarCLI(unittest.TestCase):
         self.assertTrue((self.app / "main.o,prg").exists())
         self.assertNotIn(b"Traceback", result.stderr)
 
+    def test_error_messages(self):
+        self.create()
+        text = self.root / "text"
+        text.write_bytes(b"# just some text\n" * 10)
+        cases = (
+            (("create", self.app, "--note", "n" * 32), b"note is longer than 31"),
+            (("list", self.archive, "nope"), b"path not found in archive: nope"),
+            (("list", self.archive, "fmradio/nope"), b"archive: fmradio/nope"),
+            (("list", text), b"not a C64 Archive"),
+        )
+        for arguments, message in cases:
+            with self.subTest(arguments=arguments):
+                result = self.run_car(*arguments)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(message, result.stderr)
+
     def test_errors(self):
         cases = (
             (),

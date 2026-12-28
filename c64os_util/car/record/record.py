@@ -50,7 +50,11 @@ class ArchiveRecord(abc.ABC):
 
         :param value: The new record name.
         """
-        assert len(value) <= ArchiveRecordHeader.MAX_NAME_SIZE
+        if len(value) > ArchiveRecordHeader.MAX_NAME_SIZE:
+            raise ValueError(
+                f"record name is longer than {ArchiveRecordHeader.MAX_NAME_SIZE} "
+                f"characters: {value!r}"
+            )
         self._name = value
 
     @property

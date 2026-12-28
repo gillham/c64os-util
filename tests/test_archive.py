@@ -234,6 +234,23 @@ class TestArchive(unittest.TestCase):
         self.assertEqual(archive.header.note, "C64 OS v1.09 Update")
         self.assertEqual(archive.root.name, "example")
 
+    def test_length_limits(self):
+        archive = self._create_archive()
+        archive.header.note = "n" * 31
+        with self.assertRaisesRegex(ValueError, "note is longer than 31"):
+            archive.header.note = "n" * 32
+        with self.assertRaisesRegex(ValueError, "note is longer than 31"):
+            C64Archive(note="n" * 32)
+        record = ArchiveFile(name="n" * 16)
+        with self.assertRaisesRegex(ValueError, "name is longer than 16"):
+            record.name = "n" * 17
+        with self.assertRaisesRegex(ValueError, "name is longer than 16"):
+            ArchiveDirectory(name="n" * 17)
+
+    def test_not_an_archive(self):
+        with self.assertRaisesRegex(ValueError, "not a C64 Archive"):
+            C64Archive.deserialize(io.BytesIO(b"# just some text\n" * 10))
+
     def test_version_two_round_trip(self):
         path = os.path.join("tests", "data", "test.car")
         with open(path, "rb") as source:
