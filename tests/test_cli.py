@@ -122,6 +122,15 @@ class TestCarCLI(unittest.TestCase):
         result = self.run_car("list", self.archive, "--depth", "1")
         self.assertNotIn(b"fmradio/nested/data", result.stdout)
 
+    def test_list_version_two_header(self):
+        path = Path(__file__).resolve().parent / "data" / "test.car"
+        result = self.run_car("list", path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.decode().splitlines()[:3],
+            ["Type: general", "Version: 2", "Created: 2022-05-13 03:27"],
+        )
+
     def test_list_scratch_records(self):
         # Assembled by hand (not by the library), using a record header copied from
         # the C64 OS 1.08 update archive.

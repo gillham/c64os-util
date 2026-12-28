@@ -75,6 +75,14 @@ class TestRealArchive(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[:2], [b"Type: install", b"Note: C64 OS v1.09 Update"])
-        self.assertEqual(len(lines), 169)
+        self.assertEqual(
+            lines[:4],
+            [
+                b"Type: install",
+                b"Version: 3",
+                b"Created: 2026-07-23 02:36",
+                b"Note: C64 OS v1.09 Update",
+            ],
+        )
+        self.assertEqual(len(lines), 171)
         self.assertEqual(sum(line.startswith(b"SCR") for line in lines), 2)

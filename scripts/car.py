@@ -1,4 +1,4 @@
-#!/bin/env python
+#!/usr/bin/env python3
 import datetime
 import fnmatch
 import io
@@ -150,6 +150,8 @@ def do_list(args):
     # when redirecting on Windows); print "?" for those instead of failing.
     sys.stdout.reconfigure(errors="replace")
     print(f"Type: {archive.header.archive_type.name.lower()}")
+    print(f"Version: {archive.header.version}")
+    print(f"Created: {archive.header.timestamp.to_datetime():%Y-%m-%d %H:%M}")
     if archive.header.note:
         print(f"Note: {archive.header.note}")
     _list_record(record, args.base or record.name, args.depth)

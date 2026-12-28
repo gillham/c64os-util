@@ -57,8 +57,10 @@ record, creation fails without replacing an existing archive.
 Listing
 ~~~~~~~
 
-``list`` displays the archive type, optional note, and each record's type, size,
-and path. File sizes are bytes; directory sizes are immediate child counts.
+``list`` displays the archive type, CAR format version, creation time, optional note,
+and each record's type, size, and path. The creation time is shown as stored in the
+archive, which has no time zone; ``create`` stores UTC.
+File sizes are bytes; directory sizes are immediate child counts.
 Type ``SCR`` marks a file to be scratched (deleted) when the archive is installed.
 An optional base path selects a record within the archive::
 
