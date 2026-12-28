@@ -83,13 +83,39 @@ UC_CHARMAP = (
     "\uF133\u2583\uF12D\uF135\uF136\u2518\uF137\u03C0"
 )
 
+UNDEFINED = "\uFFFE"
+
+# Several PETSCII ranges are duplicates of one another. When encoding, prefer the
+# codes that a C64 actually produces: $C0-$DF over $60-$7F, and $A0-$BF over $E0-$FF.
+ENCODE_PRIORITY = (
+    *range(0x00, 0x60),
+    *range(0x80, 0xE0),
+    *range(0x60, 0x80),
+    *range(0xE0, 0x100),
+)
+
+
+def encoding_table(charmap: str) -> typing.Dict[int, int]:
+    """
+    Build an encoding table from a character map. Where several PETSCII codes share
+    a character, the code that comes first in ``ENCODE_PRIORITY`` is used.
+    :param charmap: The character map (one character per PETSCII code).
+    :return: A mapping of unicode code points to PETSCII codes.
+    """
+    encoding: typing.Dict[int, int] = {}
+    for byte in ENCODE_PRIORITY:
+        if charmap[byte] != UNDEFINED:
+            encoding.setdefault(ord(charmap[byte]), byte)
+    return encoding
+
+
 DECODING_TABLES = {
     LC_CODEC: LC_CHARMAP,
     UC_CODEC: UC_CHARMAP,
 }
 
 ENCODING_TABLES = {
-    key: codecs.charmap_build(DECODING_TABLES[key]) for key in [LC_CODEC, UC_CODEC]
+    key: encoding_table(DECODING_TABLES[key]) for key in [LC_CODEC, UC_CODEC]
 }
 
 

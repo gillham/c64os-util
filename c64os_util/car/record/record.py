@@ -364,6 +364,16 @@ class ArchiveDirectory(ArchiveRecord, list):
             return dup
         return super().__add__(other)
 
+    def __iadd__(self, other):
+        """
+        Append all the items in the given list as children of this directory.
+
+        :param other: List of records to be appended.
+        :return: This directory.
+        """
+        self.extend(other)
+        return self
+
     def __contains__(self, other):
         """
         Check whether the given record is contained within this directory.
@@ -390,7 +400,8 @@ class ArchiveDirectory(ArchiveRecord, list):
         """
         Append all the items in the given list as children of this directory.
         """
-        super().extend(self._validate(item) for item in other)
+        for item in other:
+            self.append(item)
 
     def _validate(self, record: ArchiveRecord) -> ArchiveRecord:
         """

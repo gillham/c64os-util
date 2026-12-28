@@ -2,6 +2,7 @@ import datetime
 import io
 import os
 import unittest
+import unittest.mock
 import zlib
 
 from c64os_util.car import (
@@ -304,3 +305,43 @@ class TestArchive(unittest.TestCase):
         assert isinstance(archive.root["untitled.t"], ArchiveFile)
         assert archive.root["untitled.t"].file_type == CarRecordType.SEQFILE
         assert archive.root["untitled.t"].compression_type == CarCompressionType.NONE
+
+
+class TestRegressions(unittest.TestCase):
+    def test_touch_creates_nested_directories(self):
+        archive = C64Archive()
+        archive.touch("a/b/c.t", sep="/", create_directories=True)
+        assert archive.root.name == "a"
+        assert isinstance(archive["a"]["b"]["c.t"], ArchiveFile)
+        archive = C64Archive()
+        archive.mkdir("a/b/c", sep="/", create_missing=True)
+        assert isinstance(archive["a"]["b"]["c"], ArchiveDirectory)
+
+    def test_iadd_rejects_duplicates(self):
+        root = ArchiveDirectory(name="root")
+        root += [ArchiveFile(name="foo")]
+        with self.assertRaises(ValueError):
+            root += [ArchiveFile(name="foo")]
+        with self.assertRaises(ValueError):
+            root.extend([ArchiveFile(name="bar"), ArchiveFile(name="bar")])
+        assert isinstance(root, ArchiveDirectory)
+        assert root.keys() == ["foo", "bar"]
+        root += [ArchiveFile(name="foo", file_type=CarRecordType.SCRATCH)]
+        assert len(root) == 3
+
+    def test_rm_missing_ok(self):
+        archive = C64Archive()
+        archive.mkdir("root", sep="/")
+        archive.rm("root/nope", sep="/", missing_ok=True)
+        archive.rm("root/nope/deeper", sep="/", missing_ok=True)
+        archive.rm("other/nope", sep="/", missing_ok=True)
+        with self.assertRaises(ValueError):
+            archive.rm("root/nope", sep="/")
+        assert archive["root"].size == 0
+
+    def test_default_timestamp_is_not_frozen(self):
+        with unittest.mock.patch("c64os_util.car.header.datetime") as mock:
+            mock.datetime.now.return_value = datetime.datetime(2001, 2, 3, 4, 5)
+            mock.timezone = datetime.timezone
+            timestamp = C64Archive().header.timestamp
+        assert (timestamp.year, timestamp.month, timestamp.day) == (2001, 2, 3)

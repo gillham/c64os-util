@@ -24,14 +24,14 @@ class C64Archive:
     def __init__(
         self,
         archive_type: CarArchiveType = CarArchiveType.GENERAL,
-        timestamp: datetime.datetime = datetime.datetime.utcnow(),
+        timestamp: typing.Optional[datetime.datetime] = None,
         note: str = "",
     ):
         """
         Create a new ``C64Archive`` object from scratch.
 
         :param archive_type: The type of archive to create.
-        :param timestamp: The archive creation timestamp.
+        :param timestamp: The archive creation timestamp (defaults to now, in UTC).
         :param note: A message to store in the archive 'note' field.
         """
         self.header = ArchiveHeader(
@@ -120,7 +120,7 @@ class C64Archive:
         """
         if len(path):
             if create_missing and self.root is None:
-                self.root = ArchiveDirectory(name=path[-1])
+                self.root = ArchiveDirectory(name=path[0])
             parent = self._find_path(self.root, path, create_directories=create_missing)
             parent += [child]
             return
@@ -179,14 +179,16 @@ class C64Archive:
         if not parts:
             self._rm_root(tail, missing_ok, recursive)
             return
-        parent = self._find_path(self.root, parts)
-        if parent is None:
-            if not missing_ok:
-                raise ValueError()
-            return
-        if not missing_ok:
-            if tail not in parent:
-                raise ValueError()
+        try:
+            parent = self._find_path(self.root, parts)
+        except (ValueError, KeyError):
+            if missing_ok:
+                return
+            raise
+        if not isinstance(parent, ArchiveDirectory) or tail not in parent:
+            if missing_ok:
+                return
+            raise ValueError()
         if isinstance(parent[tail], ArchiveDirectory):
             if parent[tail].size and not recursive:
                 raise ValueError()

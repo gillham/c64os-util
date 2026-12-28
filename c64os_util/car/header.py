@@ -187,7 +187,7 @@ class ArchiveHeader:
     def __init__(
         self,
         archive_type: CarArchiveType = CarArchiveType.GENERAL,
-        timestamp: datetime.datetime = datetime.datetime.utcnow(),
+        timestamp: typing.Optional[datetime.datetime] = None,
         note: str = "",
         version: int = CAR_VERSION,
     ):
@@ -195,12 +195,14 @@ class ArchiveHeader:
         Create a new archive header object.
 
         :param archive_type: The type of archive to create.
-        :param timestamp: The archive creation timestamp.
+        :param timestamp: The archive creation timestamp (defaults to now, in UTC).
         :param note: A message to store in the archive 'note' field.
         :param version: The CAR format version (2 or 3).
         """
         if version not in (2, ArchiveHeader.CAR_VERSION):
             raise ValueError(f"unsupported CAR version: {version}")
+        if timestamp is None:
+            timestamp = datetime.datetime.now(datetime.timezone.utc)
         self.version = version
         self.archive_type = archive_type
         self.timestamp = ArchiveTimestamp.from_datetime(timestamp)
