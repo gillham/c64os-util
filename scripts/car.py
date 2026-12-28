@@ -8,6 +8,7 @@ import tempfile
 from importlib import metadata
 from pathlib import Path
 
+from c64os_util import c64os
 from c64os_util.car import (
     ArchiveDirectory,
     ArchiveFile,
@@ -15,6 +16,7 @@ from c64os_util.car import (
     CarArchiveType,
     CarRecordType,
 )
+from c64os_util.car.extract import Existing, Extractor, NameStyle
 from c64os_util.car.record.header import ArchiveRecordHeader
 from c64os_util.cli import car_parser
 from c64os_util.util import LC_CODEC
@@ -127,8 +129,92 @@ def do_append(args):
     print(args)
 
 
+def _warn(message):
+    print(f"car: warning: {message}", file=sys.stderr)
+
+
 def do_extract(args):
-    print(args)
+    names = NameStyle.SUFFIX
+    if args.wrap:
+        names = NameStyle.X00
+    elif args.plain:
+        names = NameStyle.PLAIN
+    elif args.ultimate:
+        names = NameStyle.ULTIMATE
+    existing = Existing.ERROR
+    if args.force:
+        existing = Existing.FORCE
+    elif args.skip:
+        existing = Existing.SKIP
+    file_types = [CarRecordType.PRGFILE, CarRecordType.SEQFILE]
+    if args.no_prg:
+        file_types.remove(CarRecordType.PRGFILE)
+    if args.no_seq:
+        file_types.remove(CarRecordType.SEQFILE)
+    extractor = Extractor(
+        args.output,
+        names=names,
+        existing=existing,
+        scratch=args.scratch,
+        system=args.system,
+        file_types=file_types,
+        empty_dirs=not args.no_empty_dir,
+    )
+    sys.stderr.reconfigure(errors="replace")
+    sys.stdout.reconfigure(errors="replace")
+    for path in args.archive:
+        with open(path, "rb") as source:
+            archive = C64Archive.deserialize(source)
+        name = os.path.basename(path)
+        if c64os.inspect(archive, name).has_updater:
+            _warn(
+                f"{name} contains an updater program ({'/'.join(c64os.UPDATER_PATH)}), "
+                "which C64 OS runs when it installs this update. It is extracted as "
+                "an ordinary file, so the result lacks the updater's changes "
+                f"(see: car check {name})."
+            )
+        extractor.add(archive)
+    for warning in extractor.warnings:
+        _warn(warning)
+    extractor.run(log=print if args.verbose else None)
+
+
+def do_check(args):
+    sys.stdout.reconfigure(errors="replace")
+    reports = []
+    for path in args.archive:
+        with open(path, "rb") as source:
+            archive = C64Archive.deserialize(source)
+        report = c64os.inspect(archive, os.path.basename(path))
+        reports.append(report)
+        header = archive.header
+        print(f"{report.name}:")
+        print(f"  Type: {header.archive_type.name.lower()}")
+        print(f"  Version: {header.version}")
+        print(f"  Created: {header.timestamp.to_datetime():%Y-%m-%d %H:%M}")
+        if header.note:
+            print(f"  Note: {header.note}")
+        if report.label is not None:
+            print(f"  Label: {report.label}")
+        if report.to_version is not None:
+            print(f"  Updates: {report.from_version} to {report.to_version}")
+        elif report.system_version is not None:
+            print(f"  System version: {report.system_version}")
+        print(
+            f"  Contents: {report.directories} directories, {report.files} files "
+            f"({report.size} bytes)"
+        )
+        for note in report.notes():
+            print(f"  note: {note}")
+        for warning in report.warnings():
+            print(f"  warning: {warning}")
+    if len(reports) > 1:
+        problems = c64os.check_sequence(reports)
+        print("Sequence:")
+        for problem in problems:
+            print(f"  warning: {problem}")
+        if not problems:
+            print("  no problems found")
 
 
 def do_merge(args):
@@ -177,6 +263,7 @@ def main():
         "merge": do_merge,
         "list": do_list,
         "info": do_info,
+        "check": do_check,
     }
     parser = car_parser()
     try:

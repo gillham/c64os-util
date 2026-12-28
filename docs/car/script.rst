@@ -4,8 +4,8 @@
 Creating and Listing Archives
 -----------------------------
 
-The ``create`` (``c``) and ``list`` (``l``) commands are implemented. The other
-subcommands are currently placeholders. After installing the project, use
+The ``create`` (``c``), ``list`` (``l``), ``extract`` (``e``) and ``check`` commands
+are implemented. The other subcommands are currently placeholders. After installing the project, use
 ``car`` (or ``poetry run car``). From an uninstalled source checkout, use
 ``python3 -m scripts.car`` from the project root instead.
 
@@ -69,6 +69,67 @@ An optional base path selects a record within the archive::
 ``--depth 0`` lists only the selected record, ``--depth 1`` also lists immediate
 children, and the default ``--depth -1`` lists all descendants. Archive paths use
 ``/`` separators and include the root name.
+
+Extracting
+~~~~~~~~~~
+
+``extract`` writes the contents of one or more archives into the current directory,
+or the directory given with ``-o``::
+
+   car extract fmradio.car -o build
+
+The whole extraction is checked before anything is written. If a file already exists
+the command stops, unless ``--force`` (overwrite) or ``--skip`` (keep) is given.
+Archives are extracted in the order given, and later ones replace the files of
+earlier ones, so a restore archive and its updates can be layered in one command::
+
+   car extract restore.car 1.01.update.car 1.02.update.car -o system --scratch
+
+By default a file is named after its record with ``,prg`` or ``,seq`` appended, which
+is what ``create`` reads back. ``--plain`` uses the bare name, which loses the file
+type. ``--wrap`` writes PC64 ``.P00``/``.S00`` containers instead: each holds the exact
+C64 name in a 26-byte header, and names that would collide get the next number
+(``.P01``).
+
+``--ultimate`` writes the names used by the software IEC drive of the Ultimate 64 and
+Commodore 64 Ultimate, so the result can be copied to a USB stick or SD card and read
+with the right C64 names: ``NAME.prg`` and ``NAME.seq``, with the name in upper case
+and shifted letters and other special characters written as hex codes in braces
+(``File Manager`` becomes ``{C6}ILE {CD}ANAGER``). The rules were checked against the
+firmware of a Commodore 64 Ultimate. SD2IEC firmware that stores files in the same
+format can use the result too.
+
+C64 names are case sensitive, but the file systems of macOS and Windows usually are
+not. If two records in a directory differ only by case, ``extract`` warns that one
+will overwrite the other; ``--wrap`` and ``--ultimate`` keep both.
+
+The root record of an INSTALL archive is a label, not a directory, so its contents are
+extracted into the system directory (``os``; change it with ``--system``). Version 3
+archives can mark files for scratching. These are left alone, with a warning, unless
+``--scratch`` is given. Symbolic links in the destination are never written through.
+
+Checking C64 OS archives
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The archive format does not care what an archive contains, but C64 OS does. ``check``
+reports what it would make of each archive, and warns about contents that treating
+the archive as plain files would not account for::
+
+   car check restore.car 1.01.update.car 1.02.update.car
+
+For each archive it shows the header, the update label and versions (the root record
+of an update reads like ``k 1.07  <- 1.06``), and notes files marked for scratching and
+a replaced Installer. It warns about:
+
+* an updater program (``temporary/updater``), which C64 OS runs when it installs the
+  update. Extracting or merging the archive does not do what the updater does, so a
+  system built from the files alone lacks its changes. The text embedded in the
+  updater is shown, since it names the files the updater touches.
+* names that differ only by case.
+* an update whose label disagrees with its ``settings/version.t``.
+
+Given several archives, it also checks that each update applies to the version the
+ones before it leave behind. ``extract`` repeats the updater warning.
 
 Reference
 ---------

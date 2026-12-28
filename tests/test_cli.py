@@ -8,7 +8,13 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from c64os_util.car import ArchiveFile, C64Archive, CarArchiveType, CarRecordType
+from c64os_util.car import (
+    ArchiveDirectory,
+    ArchiveFile,
+    C64Archive,
+    CarArchiveType,
+    CarRecordType,
+)
 
 
 class TestCarCLI(unittest.TestCase):
@@ -240,6 +246,69 @@ class TestCarCLI(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, b"")
                 self.assertIn(message, result.stderr)
+
+    def test_extract_round_trip(self):
+        nested = self.app / "nested"
+        nested.mkdir()
+        (nested / "read_me").write_bytes(b"nested")
+        original = self.create("--sort")
+        out = self.root / "out"
+        result = self.run_car("extract", self.archive, "-o", out, "--verbose")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertIn(b"write fmradio/main.o,prg", result.stdout)
+        self.assertEqual((out / "fmradio" / "main.o,prg").read_bytes(), b"\x00\x20\x60")
+        self.app = out / "fmradio"
+        self.archive = self.root / "again.car"
+        again = self.create("--sort")
+        self.assertEqual(
+            [(r.name, r.record_type) for r in again.root],
+            [(r.name, r.record_type) for r in original.root],
+        )
+        self.assertEqual(again.root["nested"]["read_me"].getvalue(), b"nested")
+        result = self.run_car("e", self.root / "radio.car", "-o", out)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"already exists (use --force", result.stderr)
+        for option in ("--force", "--skip"):
+            result = self.run_car("extract", self.root / "radio.car", "-o", out, option)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_extract_warnings(self):
+        archive = C64Archive(archive_type=CarArchiveType.INSTALL)
+        archive.root = ArchiveDirectory(name="b 1.01  <- 1.0")
+        archive.root.append(ArchiveDirectory(name="temporary"))
+        archive.root["temporary"].append(ArchiveFile(name="updater"))
+        archive.root.append(ArchiveFile(name="RS.r"))
+        archive.root.append(ArchiveFile(name="rS.r"))
+        archive.root.append(ArchiveFile(name="gone", file_type=CarRecordType.SCRATCH))
+        with self.archive.open("wb") as destination:
+            archive.serialize(destination)
+        out = self.root / "out"
+        result = self.run_car("extract", self.archive, "-o", out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        warnings = result.stderr.decode().splitlines()
+        self.assertEqual(len(warnings), 3)
+        self.assertIn("radio.car contains an updater program", warnings[0])
+        self.assertIn("differ only by case", warnings[1])
+        self.assertIn("marked for scratching", warnings[2])
+        self.assertTrue((out / "os" / "temporary" / "updater,seq").is_file())
+        out = self.root / "wrapped"
+        result = self.run_car(
+            "extract", self.archive, "-o", out, "--wrap", "--scratch", "--system", "sys"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stderr.decode().splitlines()), 1)
+        self.assertEqual(
+            sorted(path.name for path in (out / "sys").iterdir()),
+            ["RS.r.S00", "rS.r.S01", "temporary"],
+        )
+        result = self.run_car("check", self.archive, self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = result.stdout.decode()
+        self.assertIn("  Updates: 1.0 to 1.01\n", text)
+        self.assertIn("  note: marks 1 file(s) for scratching: gone\n", text)
+        self.assertIn("  warning: contains an updater program", text)
+        self.assertIn("Sequence:\n  warning: radio.car updates 1.0 to 1.01, but", text)
 
     def test_errors(self):
         cases = (

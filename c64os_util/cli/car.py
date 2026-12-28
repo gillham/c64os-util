@@ -210,7 +210,56 @@ def _extract_parser(subparsers):
     group.add_argument(
         "-k", "--skip", action="store_true", help="silently skip over existing files"
     )
+    group = subparser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--wrap",
+        action="store_true",
+        help="wrap files in PC64 .P00/.S00 containers, which keep the exact C64 "
+        "name (so names differing only by case do not overwrite each other)",
+    )
+    group.add_argument(
+        "--plain",
+        action="store_true",
+        help="use bare file names, without the ,prg/,seq suffix (file types are lost)",
+    )
+    group.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="use the names of the Ultimate 64 / Commodore 64 Ultimate software IEC "
+        "drive: NAME.prg and NAME.seq, with shifted and special characters written "
+        "as {XX} hex codes (also for SD2IEC firmware that uses the same format)",
+    )
+    subparser.add_argument(
+        "--scratch",
+        action="store_true",
+        help="delete the files that an archive marks for scratching",
+    )
+    subparser.add_argument(
+        "--system",
+        type=str,
+        default="os",
+        help="directory that the contents of install archives go into (default: os)",
+    )
+    subparser.add_argument(
+        "--verbose", action="store_true", help="print each step as it is carried out"
+    )
     subparser.set_defaults(subcmd="extract", output=os.getcwd())
+
+
+def _check_parser(subparsers):
+    subparser = subparsers.add_parser(
+        "check",
+        help="report what C64 OS would make of archives, and warn about contents "
+        "(such as updater programs) that plain extraction does not account for",
+    )
+    subparser.add_argument(
+        "archive",
+        type=str,
+        nargs="+",
+        help="path to archive file; give a restore archive and its updates in "
+        "order to check that they follow on from each other",
+    )
+    subparser.set_defaults(subcmd="check")
 
 
 def _merge_parser(subparsers):
@@ -302,4 +351,5 @@ def car_parser():
     _merge_parser(subparsers)
     _list_parser(subparsers)
     _info_parser(subparsers)
+    _check_parser(subparsers)
     return parser
