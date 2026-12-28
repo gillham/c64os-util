@@ -143,6 +143,9 @@ def do_list(args):
     record = archive.ls(args.base, sep="/") if args.base else archive.root
     if record is None:
         raise ValueError("archive has no root record")
+    # PETSCII names can contain characters the output encoding lacks (e.g. cp1252
+    # when redirecting on Windows); print "?" for those instead of failing.
+    sys.stdout.reconfigure(errors="replace")
     print(f"Type: {archive.header.archive_type.name.lower()}")
     if archive.header.note:
         print(f"Note: {archive.header.note}")

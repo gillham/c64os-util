@@ -190,8 +190,9 @@ class C64Archive:
         if isinstance(parent[tail], ArchiveDirectory):
             if parent[tail].size and not recursive:
                 raise ValueError()
+        target = parent.get_child(tail)
         for i, child in enumerate(parent):
-            if child.name == tail:
+            if child is target:
                 del parent[i]
                 return
         raise ValueError()

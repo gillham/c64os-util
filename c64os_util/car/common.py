@@ -68,12 +68,14 @@ class CarRecordType(enum.Enum):
     """
     Each record (files and directories) within the archive contain a record_type field.
     This indicates if the record is a file or directory and (if it is a file), which
-    type of file (SEQ or PRG).
+    type of file (SEQ or PRG). Version 3 archives can also contain SCRATCH records,
+    which have no contents and mark an existing file for deletion on install.
     """
 
     PRGFILE = 0x50
     SEQFILE = 0x53
     DIRECTORY = 0x44
+    SCRATCH = 0x2D
 
     def is_directory(self):
         """

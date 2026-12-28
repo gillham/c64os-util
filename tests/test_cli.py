@@ -4,9 +4,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
+from unittest import mock
 
-from c64os_util.car import C64Archive, CarArchiveType, CarRecordType
+from c64os_util.car import ArchiveFile, C64Archive, CarArchiveType, CarRecordType
 
 
 class TestCarCLI(unittest.TestCase):
@@ -119,6 +121,33 @@ class TestCarCLI(unittest.TestCase):
         self.assertNotIn(b"fmradio/nested/data", result.stdout)
         result = self.run_car("list", self.archive, "--depth", "1")
         self.assertNotIn(b"fmradio/nested/data", result.stdout)
+
+    def test_list_scratch_records(self):
+        # Assembled by hand (not by the library), using a record header copied from
+        # the C64 OS 1.08 update archive.
+        data = b"\x02\xc364\xc1RCHIVE\x03\x7d\x08\x03\x04\x04" + bytes(31)
+        data += b"D\0\x01\0\0" + b"C64TOOLS".ljust(16, b"\xa0") + b"\0"
+        data += b"-\0\0\0\0" + b"EXLABELU".ljust(16, b"\xa0") + b"\0"
+        data += zlib.crc32(data).to_bytes(4, "little")
+        self.archive.write_bytes(data)
+        archive = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual(archive.root["exlabelu"].file_type, CarRecordType.SCRATCH)
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            self.assertEqual(buffer.getvalue(), data)
+        result = self.run_car("list", self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SCR        0 c64tools/exlabelu", result.stdout.decode())
+
+    def test_list_with_limited_output_encoding(self):
+        archive = C64Archive()
+        archive.root = ArchiveFile(name=b"IO\xa4I2C.S".decode("petscii_c64en_lc"))
+        with self.archive.open("wb") as destination:
+            archive.serialize(destination)
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):
+            result = self.run_car("list", self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"io?i2c.s", result.stdout)
 
     def test_failure_preserves_existing_output_and_sources(self):
         self.archive.write_bytes(b"previous output")

@@ -59,6 +59,7 @@ Listing
 
 ``list`` displays the archive type, optional note, and each record's type, size,
 and path. File sizes are bytes; directory sizes are immediate child counts.
+Type ``SCR`` marks a file to be scratched (deleted) when the archive is installed.
 An optional base path selects a record within the archive::
 
    car list fmradio.car fmradio --depth 1

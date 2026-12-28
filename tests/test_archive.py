@@ -36,6 +36,32 @@ class TestArchive(unittest.TestCase):
         with self.assertRaises(ValueError):
             root.append(ArchiveDirectory("bar"))
 
+    def test_scratch_can_share_name(self):
+        scratch = ArchiveFile(name="foo.t", file_type=CarRecordType.SCRATCH)
+        new = ArchiveFile(name="foo.t")
+        archive = self._create_archive()
+        archive.root = ArchiveDirectory(name="root")
+        archive.root.append(scratch)
+        self.assertIs(archive.root["foo.t"], scratch)
+        archive.root.append(new)
+        self.assertIs(archive.root["foo.t"], new)
+        for file_type in (CarRecordType.SCRATCH, CarRecordType.PRGFILE):
+            with self.assertRaises(ValueError):
+                archive.root.append(ArchiveFile(name="foo.t", file_type=file_type))
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            restored = C64Archive.deserialize(io.BytesIO(buffer.getvalue()))
+        self.assertEqual(
+            [record.file_type for record in restored.root],
+            [CarRecordType.SCRATCH, CarRecordType.SEQFILE],
+        )
+        merged = ArchiveDirectory(name="root")
+        merged.merge(archive.root)
+        self.assertEqual(len(merged), 2)
+        archive.rm("root/foo.t", sep="/")
+        self.assertEqual(len(archive.root), 1)
+        self.assertIs(archive.root[0], scratch)
+
     def test_merge(self):
         a = ArchiveDirectory(name="root")
         b = ArchiveDirectory(name="root")
@@ -195,6 +221,18 @@ class TestArchive(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaisesRegex(ValueError, "checksum"):
                     C64Archive.deserialize(io.BytesIO(invalid))
+
+    def test_note_ends_at_first_nul(self):
+        # Header copied from the C64 OS 1.09 update archive, which has stale bytes
+        # after the note's terminator.
+        data = b"\x02\xc364\xc1RCHIVE\x03\x7e\x07\x17\x02\x24"
+        data += b"\xc364 \xcf\xd3 V1.09 \xd5PDATE\0NS/\xc9MAGE \xd6I"
+        self.assertEqual(len(data), 48)
+        data += b"S\0\0\0\0" + b"EXAMPLE".ljust(16, b"\xa0") + b"\0"
+        data += zlib.crc32(data).to_bytes(4, "little")
+        archive = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual(archive.header.note, "C64 OS v1.09 Update")
+        self.assertEqual(archive.root.name, "example")
 
     def test_version_two_round_trip(self):
         path = os.path.join("tests", "data", "test.car")

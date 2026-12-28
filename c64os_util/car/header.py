@@ -282,7 +282,8 @@ class ArchiveHeader:
         version = int.from_bytes(buffer.read(1), "little")
         timestamp = ArchiveTimestamp.deserialize(buffer)
         note_buff = buffer.read(ArchiveHeader.MAX_NOTE_SIZE)
-        note = note_buff.rstrip(b"\0").decode(LC_CODEC)
+        # the note is NUL-terminated; stale bytes may follow the terminator
+        note = note_buff.split(b"\0", 1)[0].decode(LC_CODEC)
         assert magic == ArchiveHeader.CAR_MAGIC
         return ArchiveHeader(
             archive_type=archive_type,
