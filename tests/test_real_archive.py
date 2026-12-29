@@ -68,7 +68,7 @@ class TestRealArchive(unittest.TestCase):
             path = Path(directory) / "1.09.update.car"
             path.write_bytes(self.data)
             result = subprocess.run(
-                [sys.executable, "-m", "scripts.car", "list", str(path)],
+                [sys.executable, "-m", "c64os_util.cli.car_main", "list", str(path)],
                 cwd=Path(__file__).resolve().parents[1],
                 capture_output=True,
                 check=False,

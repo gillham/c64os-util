@@ -32,7 +32,7 @@ class TestCarCLI(unittest.TestCase):
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         result = subprocess.run(
-            [sys.executable, "-m", "scripts.car", *map(str, arguments)],
+            [sys.executable, "-m", "c64os_util.cli.car_main", *map(str, arguments)],
             cwd=Path(__file__).resolve().parents[1],
             env=environment,
             capture_output=True,

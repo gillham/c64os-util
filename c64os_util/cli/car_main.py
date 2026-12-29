@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+"""
+The ``car`` command: what each of its subcommands does.
+"""
+
 import datetime
 import fnmatch
 import io
@@ -8,15 +11,15 @@ import tempfile
 from importlib import metadata
 from pathlib import Path
 
-from c64os_util import c64os
-from c64os_util.car import (
+from .. import c64os
+from ..car import (
     ArchiveDirectory,
     ArchiveFile,
     C64Archive,
     CarArchiveType,
     CarRecordType,
 )
-from c64os_util.car.extract import (
+from ..car.extract import (
     Existing,
     Extractor,
     NameStyle,
@@ -24,11 +27,11 @@ from c64os_util.car.extract import (
     parse_ultimate_name,
     parse_x00,
 )
-from c64os_util.car.header import ArchiveTimestamp
-from c64os_util.car.merge import merge_records, sort_records
-from c64os_util.car.record.header import ArchiveRecordHeader
-from c64os_util.cli import car_parser
-from c64os_util.util import LC_CODEC
+from ..car.header import ArchiveTimestamp
+from ..car.merge import merge_records, sort_records
+from ..car.record.header import ArchiveRecordHeader
+from ..util import LC_CODEC
+from .car import car_parser
 
 
 #: Files that the host's file manager leaves behind, which are not archived.
@@ -173,6 +176,9 @@ def _add_scratch_records(root, args):
 
 
 def do_create(args):
+    """
+    Create an archive from files and directories.
+    """
     output_path = Path(args.output).resolve() if isinstance(args.output, str) else None
     inputs = [Path(name).absolute() for name in args.file]
     if output_path is not None and output_path in inputs:
@@ -207,6 +213,9 @@ def do_create(args):
 
 
 def do_append(args):
+    """
+    Add files and directories to an existing archive.
+    """
     archive = _load(args.archive)
     try:
         target = archive.ls(args.base, sep="/") if args.base else archive.root
@@ -251,6 +260,9 @@ def _warn(message):
 
 
 def do_extract(args):
+    """
+    Write the contents of archives out as files.
+    """
     names = NameStyle.SUFFIX
     if args.wrap:
         names = NameStyle.X00
@@ -297,6 +309,9 @@ def do_extract(args):
 
 
 def do_check(args):
+    """
+    Report what C64 OS would make of archives.
+    """
     sys.stdout.reconfigure(errors="replace")
     reports = []
     warnings = 0
@@ -340,6 +355,9 @@ def do_check(args):
 
 
 def do_merge(args):
+    """
+    Combine archives into one.
+    """
     archives = [_load(path) for path in args.archive]
     names = [os.path.basename(path) for path in args.archive]
     archive, warnings = c64os.merge(
@@ -362,6 +380,9 @@ def do_merge(args):
 
 
 def do_list(args):
+    """
+    List the records of an archive.
+    """
     if args.depth < -1:
         raise ValueError("depth must be -1 (unlimited) or nonnegative")
     with open(args.archive, "rb") as source:
@@ -422,6 +443,9 @@ def _set_field(header, field, value):
 
 
 def do_info(args):
+    """
+    Read or change a field of an archive's header.
+    """
     archive = _load(args.archive)
     header = archive.header
     if args.value is not None:
@@ -447,6 +471,9 @@ def do_info(args):
 
 
 def main():
+    """
+    Run the ``car`` command.
+    """
     subcmds = {
         "create": do_create,
         "append": do_append,

@@ -7,7 +7,7 @@ Creating and Listing Archives
 The commands are ``create`` (``c``), ``append`` (``a``), ``extract`` (``e``),
 ``merge`` (``m``), ``list`` (``l``), ``info`` (``i``) and ``check``. After installing
 the project, use ``car`` (or ``poetry run car``). From an uninstalled source checkout, use
-``python3 -m scripts.car`` from the project root instead.
+``python3 -m c64os_util.cli.car_main`` from the project root instead.
 
 For example, package an application directory as a GENERAL archive::
 
