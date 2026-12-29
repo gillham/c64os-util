@@ -7,6 +7,9 @@ jobs:
   check-version:
     name: Check package version
     runs-on: ubuntu-latest
+    outputs:
+      local: ${{ steps.local.outputs.version }}
+      remote: ${{ steps.remote.outputs.version }}
     steps:
       - uses: actions/checkout@v3
 
@@ -17,16 +20,20 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Check PyPI version
-        uses: JamesIves/fetch-api-data-action@v2
-        with:
-          endpoint: https://pypi.org/pypi/c64os-util/json
+      - name: Get the version on PyPI
+        id: remote
+        run: |
+          version=$(curl -fsS https://pypi.org/pypi/c64os-util/json |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')
+          echo "PyPI has version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Set remote version
-        run: echo "REMOTE=${{ fromJSON(env.fetch-api-data).info.version }}" >> "$GITHUB_OUTPUT"
-
-      - name: Set local version
-        run: echo "LOCAL=$(poetry version -s)" >> "$GITHUB_OUTPUT"
+      - name: Get the version in the repository
+        id: local
+        run: |
+          version=$(poetry version -s)
+          echo "The repository has version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
   deploy:
     name: Deploy package
     runs-on: ubuntu-latest
@@ -36,7 +43,7 @@ jobs:
     permissions:
       id-token: write
     needs: check-version
-    if: ${{ needs.check-version.outputs.LOCAL != needs.check-version.outputs.REMOTE }}
+    if: ${{ needs.check-version.outputs.local != needs.check-version.outputs.remote }}
     steps:
       - uses: actions/checkout@v3
 
