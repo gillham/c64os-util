@@ -201,21 +201,15 @@ def _copy(record: ArchiveFile, data: typing.Optional[bytes] = None) -> ArchiveFi
     return duplicate
 
 
-def ultimate_boot_records(
-    archives: typing.Sequence[C64Archive], system: str = "os"
-) -> typing.Tuple[typing.List[ArchiveFile], ArchiveFile]:
+def _latest(
+    archives: typing.Sequence[C64Archive],
+    paths: typing.Iterable[typing.Tuple[str, ...]],
+    system: str,
+) -> typing.Dict[typing.Tuple[str, ...], ArchiveFile]:
     """
-    Get what a system extracted from archives needs, beyond its own files, to start
-    up from the software IEC drive of an Ultimate 64 or Commodore 64 Ultimate: the
-    programs that start and set up C64 OS, which belong beside the system directory,
-    and a ``settings/components.t`` that loads the driver for that drive.
-
-    :param archives: The archives, in the order they are extracted.
-    :param system: The name of the system directory.
-    :return: The programs, and the replacement for ``settings/components.t``.
-    :raises: ValueError
+    Find the files that end up at the given paths of the system directory when
+    archives are extracted one after another.
     """
-    paths = BOOT_PROGRAMS + (COMPONENTS_PATH,)
     found: typing.Dict[typing.Tuple[str, ...], ArchiveFile] = {}
     for archive in archives:
         root = archive.root
@@ -230,6 +224,31 @@ def ultimate_boot_records(
                 found.pop(path, None)
             else:
                 found[path] = record
+    return found
+
+
+def ultimate_boot_records(
+    archives: typing.Sequence[C64Archive],
+    system: str = "os",
+    components: typing.Optional[ArchiveFile] = None,
+) -> typing.Tuple[typing.List[ArchiveFile], ArchiveFile]:
+    """
+    Get what a system extracted from archives needs, beyond its own files, to start
+    up from the software IEC drive of an Ultimate 64 or Commodore 64 Ultimate: the
+    programs that start and set up C64 OS, which belong beside the system directory,
+    and a ``settings/components.t`` that loads the driver for that drive.
+
+    :param archives: The archives, in the order they are extracted.
+    :param system: The name of the system directory.
+    :param components: The ``settings/components.t`` to start from, if not the one
+        in the archives (see :func:`chained_components`).
+    :return: The programs, and the replacement for ``settings/components.t``.
+    :raises: ValueError
+    """
+    found = _latest(archives, BOOT_PROGRAMS + (COMPONENTS_PATH,), system)
+    if components is not None:
+        found[COMPONENTS_PATH] = components
+    paths = BOOT_PROGRAMS + (COMPONENTS_PATH,)
     missing = ["/".join(path) for path in paths if path not in found]
     if missing:
         raise ValueError(
@@ -246,8 +265,8 @@ def ultimate_boot_records(
                 f"not mention {U64IEC_COMPONENT} (it comes with C64 OS 1.07)"
             )
         lines[stripped.index(b"#" + enabled)] = enabled
-    components = _copy(found[COMPONENTS_PATH], b"\r".join(lines))
-    return [_copy(found[path]) for path in BOOT_PROGRAMS], components
+    replacement = _copy(found[COMPONENTS_PATH], b"\r".join(lines))
+    return [_copy(found[path]) for path in BOOT_PROGRAMS], replacement
 
 
 def _sequence(
@@ -333,29 +352,84 @@ def _chained_name(report: ArchiveReport, taken: typing.Collection[str]) -> str:
     return f"{UPDATER_PATH[1]}-{number}"
 
 
-def _list_updaters(root: ArchiveDirectory, names: typing.Sequence[str]):
+def chain_updaters(
+    reports: typing.Sequence[ArchiveReport], chain: bool = True
+) -> typing.Tuple[typing.List[str], typing.List[str]]:
     """
-    Add updaters to the boot components of a system directory, ahead of the regular
-    updater, so that C64 OS runs them all in order.
+    Deal with the updater programs of a series of archives that are applied one
+    after another. All of them would be ``temporary/updater``, so only the last one
+    survives. Chaining keeps the earlier ones, by renaming their records in the
+    archives; the new names then have to be listed in ``settings/components.t`` (see
+    :func:`chained_components`) for C64 OS to run them.
+
+    :param reports: Reports on the archives, in order.
+    :param chain: Whether to rename the earlier updaters, or only warn about them.
+    :return: The new names of the earlier updaters (none unless chaining), and
+        warnings.
     """
-    path = "/".join(COMPONENTS_PATH)
-    components = _components(root)
-    if components is None:
-        raise ValueError(
-            f"cannot chain updaters: the merged archive has no {path} to list them "
-            "in (C64 OS 1.07 introduced updaters, and its update provides the file)"
+    with_updater = [report for report in reports if report.has_updater]
+    chained: typing.List[str] = []
+    warnings = []
+    for report in with_updater[:-1]:
+        if not chain:
+            warnings.append(
+                f"the updater program in {report.name} is replaced by the one in "
+                f"{with_updater[-1].name} and will never run (--chain-updaters "
+                "keeps them all)"
+            )
+            continue
+        updater = _find(report.archive.root, UPDATER_PATH)
+        assert updater is not None
+        updater.name = _chained_name(report, chained)
+        chained.append(updater.name)
+    if chained:
+        warnings.append(
+            "chained the updater programs to run in order when C64 OS starts up: "
+            + ", ".join(chained + [UPDATER_PATH[1]])
+            + ". Each then runs with all the files in place, not only those of its "
+            "own update"
         )
-    lines = components.getvalue().split(b"\r")
+    return chained, warnings
+
+
+def chained_components(
+    components: typing.Optional[ArchiveFile], names: typing.Sequence[str]
+) -> ArchiveFile:
+    """
+    Add updaters to a list of boot components, ahead of the regular updater, so that
+    C64 OS runs them all in order.
+
+    :param components: The contents of ``settings/components.t``.
+    :param names: The names of the extra updaters (see :func:`chain_updaters`).
+    :return: The replacement for ``settings/components.t``.
+    :raises: ValueError
+    """
     regular = _component_line(UPDATER_PATH[1])
-    position = [line.strip() for line in lines].index(regular)
+    lines = [] if components is None else components.getvalue().split(b"\r")
+    stripped = [line.strip() for line in lines]
+    if components is None or regular not in stripped:
+        raise ValueError(
+            f"cannot chain updaters: there is no {'/'.join(COMPONENTS_PATH)} that "
+            f"runs {'/'.join(UPDATER_PATH)} (C64 OS 1.07 introduced updaters, and "
+            "its update provides the file)"
+        )
+    position = stripped.index(regular)
     lines[position:position] = [_component_line(name) for name in names]
-    replacement = ArchiveFile(name=components.name, file_type=components.file_type)
-    replacement.write(b"\r".join(lines))
-    parent = _find(root, COMPONENTS_PATH[:-1])
-    assert isinstance(parent, ArchiveDirectory)
-    position = parent.index(components)
-    del parent[position]
-    parent.insert(position, replacement)
+    return _copy(components, b"\r".join(lines))
+
+
+def system_components(
+    archives: typing.Sequence[C64Archive], system: str = "os"
+) -> typing.Optional[ArchiveFile]:
+    """
+    Get the ``settings/components.t`` that a system extracted from archives ends up
+    with.
+
+    :param archives: The archives, in the order they are extracted.
+    :param system: The name of the system directory.
+    :return: The file, or None if the archives hold none.
+    """
+    return _latest(archives, [COMPONENTS_PATH], system).get(COMPONENTS_PATH)
 
 
 def _merged_label(reports: typing.Sequence[ArchiveReport]) -> typing.Optional[str]:
@@ -375,7 +449,7 @@ def merge(  # pylint: disable=R0912,R0914
     archives: typing.Sequence[C64Archive],
     names: typing.Sequence[str],
     archive_type: typing.Optional[CarArchiveType] = None,
-    chain_updaters: bool = False,
+    chain: bool = False,
     force: bool = False,
 ) -> typing.Tuple[C64Archive, typing.List[str]]:
     """
@@ -392,7 +466,7 @@ def merge(  # pylint: disable=R0912,R0914
     :param archives: The archives, in the order to apply them.
     :param names: What to call the archives in messages (usually their file names).
     :param archive_type: The type of the result (defaults to that of the first).
-    :param chain_updaters: Whether to keep every updater.
+    :param chain: Whether to keep every updater.
     :param force: Whether to merge updates that do not follow on from each other.
     :return: The combined archive, and warnings about it.
     """
@@ -403,20 +477,9 @@ def merge(  # pylint: disable=R0912,R0914
             raise ValueError(f"{problem} (merge them anyway with --force)")
         warnings.append(problem)
     with_updater = [report for report in reports if report.has_updater]
-    chained: typing.List[str] = []
-    if chain_updaters:
-        for report in with_updater[:-1]:
-            updater = _find(report.archive.root, UPDATER_PATH)
-            assert updater is not None
-            updater.name = _chained_name(report, chained)
-            chained.append(updater.name)
-    else:
-        for report in with_updater[:-1]:
-            warnings.append(
-                f"the updater program in {report.name} is replaced by the one in "
-                f"{with_updater[-1].name} and will never run (--chain-updaters "
-                "keeps them all)"
-            )
+    chained, updater_warnings = chain_updaters(reports, chain=chain)
+    if not chained:
+        warnings += updater_warnings
     result = merge_archives(archives, archive_type=archive_type)
     path = "/".join(UPDATER_PATH)
     if result.header.archive_type == CarArchiveType.INSTALL:
@@ -449,18 +512,11 @@ def merge(  # pylint: disable=R0912,R0914
                 + ", so nothing shows that C64 OS will run it"
             )
     if chained:
-        if not runs_updater(result.root):
-            raise ValueError(
-                "cannot chain updaters: the merged archive has no "
-                f"{'/'.join(COMPONENTS_PATH)} that runs {path} (C64 OS 1.07 "
-                "introduced updaters, and its update provides the file)"
-            )
-        assert isinstance(result.root, ArchiveDirectory)
-        _list_updaters(result.root, chained)
-        warnings.append(
-            "chained the updater programs to run in order when C64 OS starts up: "
-            + ", ".join(chained + [UPDATER_PATH[1]])
-            + ". Each then runs with all the merged files in place, not only "
-            "those of its own update"
-        )
+        components = chained_components(_components(result.root), chained)
+        parent = _find(result.root, COMPONENTS_PATH[:-1])
+        assert isinstance(parent, ArchiveDirectory)
+        position = [child.name for child in parent].index(components.name)
+        del parent[position]
+        parent.insert(position, components)
+        warnings += updater_warnings
     return result, warnings

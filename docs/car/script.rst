@@ -132,6 +132,15 @@ can start C64 OS from::
 
    car extract restore.car --ultimate --boot-ultimate -o /Volumes/USB/C64OS
 
+When several of the archives are C64 OS updates with an updater program, only the last
+updater survives, and ``extract`` warns about the ones that are lost.
+``--chain-updaters`` keeps them all, exactly as ``merge --chain-updaters`` does (see
+`Merging`_), so one command can turn a restore archive and its updates into a system
+that is ready to start up and finish updating itself::
+
+   car extract restore.car 1.01.update.car 1.02.update.car -o /Volumes/USB/C64OS \
+      --scratch --chain-updaters --ultimate --boot-ultimate
+
 C64 names are case sensitive, but the file systems of macOS and Windows usually are
 not. If two records in a directory differ only by case, ``extract`` warns that one
 will overwrite the other; ``--wrap`` and ``--ultimate`` keep both.

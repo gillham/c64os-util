@@ -667,6 +667,78 @@ class TestCarCLI(unittest.TestCase):
         self.assertIn(b"cannot make the system start up", result.stderr)
         self.assertFalse(failed.exists())
 
+    def test_extract_chain_updaters(self):
+        codec = "petscii_c64en_lc"
+        components = "o/temporary/:updater\r#r/library/:u64iec.r\r".encode(codec)
+        restore = self.write_archive(
+            "restore.car",
+            "os",
+            CarArchiveType.RESTORE,
+            {
+                "c64tools": {"c64os": b"start", "c64os setup": b"setup"},
+                "settings": {"version.t": b"1.0\r", "components.t": components},
+            },
+        )
+        first = self.write_archive(
+            "first.car",
+            "x 1.01  <- 1.0",
+            CarArchiveType.INSTALL,
+            {"settings": {"version.t": b"1.01\r"}, "temporary": {"updater": b"one"}},
+        )
+        second = self.write_archive(
+            "second.car",
+            "x 1.02  <- 1.01",
+            CarArchiveType.INSTALL,
+            {"settings": {"version.t": b"1.02\r"}, "temporary": {"updater": b"two"}},
+        )
+        archives = (restore, first, second)
+        plain = self.root / "plain"
+        result = self.run_car("extract", *archives, "-o", plain)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"updater program in first.car is replaced", result.stderr)
+        self.assertIn(b"--chain-updaters keeps them all", result.stderr)
+        temporary = plain / "os" / "temporary"
+        self.assertEqual([path.name for path in temporary.iterdir()], ["updater,seq"])
+        self.assertEqual((temporary / "updater,seq").read_bytes(), b"two")
+        self.assertEqual(
+            (plain / "os" / "settings" / "components.t,seq").read_bytes(), components
+        )
+
+        chained = self.root / "chained"
+        options = ("--chain-updaters", "--boot-ultimate", "--ultimate")
+        result = self.run_car("extract", *archives, *options, "-o", chained)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"chained the updater programs", result.stderr)
+        self.assertNotIn(b"is replaced", result.stderr)
+        temporary = chained / "OS" / "TEMPORARY"
+        self.assertEqual(
+            sorted(path.name for path in temporary.iterdir()),
+            ["UPDATER-1.01.seq", "UPDATER.seq"],
+        )
+        self.assertEqual((temporary / "UPDATER-1.01.seq").read_bytes(), b"one")
+        self.assertEqual((temporary / "UPDATER.seq").read_bytes(), b"two")
+        expected = "o/temporary/:updater-1.01\ro/temporary/:updater\r"
+        expected += "r/library/:u64iec.r\r"
+        self.assertEqual(
+            (chained / "OS" / "SETTINGS" / "COMPONENTS.T.seq").read_bytes(),
+            expected.encode(codec),
+        )
+        self.assertTrue((chained / "C64OS.seq").is_file())
+
+        # without a component list that runs the updater, there is nothing to chain to
+        failed = self.root / "failed"
+        result = self.run_car(
+            "extract", first, second, "--chain-updaters", "-o", failed
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"cannot chain updaters", result.stderr)
+        self.assertFalse(failed.exists())
+        # a single updater needs no chaining
+        single = self.root / "single"
+        result = self.run_car("extract", second, "--chain-updaters", "-o", single)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"chained", result.stderr)
+
     def test_errors(self):
         cases = (
             (),
