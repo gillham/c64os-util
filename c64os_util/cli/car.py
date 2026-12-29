@@ -300,6 +300,14 @@ def _extract_parser(subparsers):
         help="directory that the contents of install archives go into (default: os)",
     )
     subparser.add_argument(
+        "--chain-updaters",
+        action="store_true",
+        help="when extracting several C64 OS updates, keep the updater program of "
+        "each (instead of only the last) and list them all in "
+        "settings/components.t, so that C64 OS runs each of them when it next "
+        "starts up",
+    )
+    subparser.add_argument(
         "--boot-ultimate",
         action="store_true",
         help="make an extracted C64 OS system ready to start up from the software "

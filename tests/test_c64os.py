@@ -167,7 +167,7 @@ class TestMerge(unittest.TestCase):
 
     def test_chained_updaters(self):
         archive, (_, warning) = self.merge(
-            self.restore, self.first, self.second, self.third, chain_updaters=True
+            self.restore, self.first, self.second, self.third, chain=True
         )
         self.assertIn("updater-1.01, updater-1.02, updater", warning)
         self.assertEqual(
@@ -192,9 +192,9 @@ class TestMerge(unittest.TestCase):
 
     def test_chaining_needs_the_component_list(self):
         with self.assertRaisesRegex(ValueError, "cannot chain updaters"):
-            self.merge(self.second, self.third, chain_updaters=True)
+            self.merge(self.second, self.third, chain=True)
         # nothing to chain: a single updater stays where it is
-        archive, warnings = self.merge(self.third, chain_updaters=True)
+        archive, warnings = self.merge(self.third, chain=True)
         self.assertEqual(warnings, [])
         self.assertEqual(archive.root["temporary"]["updater"].getvalue(), b"third")
 
@@ -203,9 +203,7 @@ class TestMerge(unittest.TestCase):
             "Patch", CarArchiveType.INSTALL, {"temporary": {"updater": b"odd"}}
         )
         again = make_update("1.01", "1.01", temporary={"updater": b"again"})
-        archive, _ = self.merge(
-            self.first, odd, again, self.second, chain_updaters=True
-        )
+        archive, _ = self.merge(self.first, odd, again, self.second, chain=True)
         self.assertEqual(
             [r.name for r in archive.root["temporary"]],
             ["updater-1.01", "updater-1", "updater-2", "updater"],

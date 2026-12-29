@@ -260,10 +260,7 @@ def _warn(message):
     print(f"car: warning: {message}", file=sys.stderr)
 
 
-def do_extract(args):
-    """
-    Write the contents of archives out as files.
-    """
+def _extractor(args):
     names = NameStyle.SUFFIX
     if args.wrap:
         names = NameStyle.X00
@@ -281,7 +278,7 @@ def do_extract(args):
         file_types.remove(CarRecordType.PRGFILE)
     if args.no_seq:
         file_types.remove(CarRecordType.SEQFILE)
-    extractor = Extractor(
+    return Extractor(
         args.output,
         names=names,
         existing=existing,
@@ -290,14 +287,22 @@ def do_extract(args):
         file_types=file_types,
         empty_dirs=not args.no_empty_dir,
     )
+
+
+def do_extract(args):
+    """
+    Write the contents of archives out as files.
+    """
+    extractor = _extractor(args)
     sys.stderr.reconfigure(errors="replace")
     sys.stdout.reconfigure(errors="replace")
-    archives = []
-    for path in args.archive:
-        archive = _load(path)
-        archives.append(archive)
-        name = os.path.basename(path)
-        if c64os.inspect(archive, name).has_updater:
+    archives = [_load(path) for path in args.archive]
+    names = [os.path.basename(path) for path in args.archive]
+    reports = [c64os.inspect(archive, name) for archive, name in zip(archives, names)]
+    # chaining renames updaters, so it comes before the archives are planned
+    chained, updater_warnings = c64os.chain_updaters(reports, args.chain_updaters)
+    for archive, name, report in zip(archives, names, reports):
+        if report.has_updater:
             _warn(
                 f"{name} contains an updater program ({'/'.join(c64os.UPDATER_PATH)}), "
                 "which C64 OS runs when it starts up after installing this update. "
@@ -305,10 +310,20 @@ def do_extract(args):
                 f"updater's changes (see: car check {name})."
             )
         extractor.add(archive)
+    for warning in updater_warnings:
+        _warn(warning)
+    components = None
+    if chained:
+        components = c64os.chained_components(
+            c64os.system_components(archives, args.system), chained
+        )
     if args.boot_ultimate:
-        programs, components = c64os.ultimate_boot_records(archives, args.system)
+        programs, components = c64os.ultimate_boot_records(
+            archives, args.system, components
+        )
         for program in programs:
             extractor.place(program)
+    if components is not None:
         extractor.place(components, args.system, *c64os.COMPONENTS_PATH[:-1])
     for warning in extractor.warnings:
         _warn(warning)
@@ -371,7 +386,7 @@ def do_merge(args):
         archives,
         names,
         archive_type=CarArchiveType[args.type.upper()] if args.type else None,
-        chain_updaters=args.chain_updaters,
+        chain=args.chain_updaters,
         force=args.force,
     )
     sys.stderr.reconfigure(errors="replace")
