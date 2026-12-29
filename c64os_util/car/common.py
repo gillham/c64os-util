@@ -33,7 +33,14 @@ class CarArchiveType(enum.Enum):
         :return: The parsed object.
         """
         val = int.from_bytes(buffer.read(1), "little")
-        return CarArchiveType(val)
+        try:
+            return CarArchiveType(val)
+        except ValueError:
+            raise ValueError(f"unknown CAR archive type: {val}") from None
+
+
+#: The compression types that the format allows for, but this library cannot read.
+_UNSUPPORTED_COMPRESSION = {1: "RLE", 2: "LZ"}
 
 
 class CarCompressionType(enum.Enum):
@@ -61,7 +68,13 @@ class CarCompressionType(enum.Enum):
         :return: The parsed object.
         """
         val = int.from_bytes(buffer.read(1), "little")
-        return CarCompressionType(val)
+        try:
+            return CarCompressionType(val)
+        except ValueError:
+            kind = _UNSUPPORTED_COMPRESSION.get(val, "unknown")
+            raise ValueError(
+                f"unsupported compression type {val} ({kind})"
+            ) from None
 
 
 class CarRecordType(enum.Enum):
@@ -101,4 +114,7 @@ class CarRecordType(enum.Enum):
         :return: The parsed object.
         """
         val = int.from_bytes(buffer.read(1), "little")
-        return CarRecordType(val)
+        try:
+            return CarRecordType(val)
+        except ValueError:
+            raise ValueError(f"unknown CAR record type: 0x{val:02X}") from None

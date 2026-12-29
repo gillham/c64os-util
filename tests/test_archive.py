@@ -345,3 +345,72 @@ class TestRegressions(unittest.TestCase):
             mock.timezone = datetime.timezone
             timestamp = C64Archive().header.timestamp
         assert (timestamp.year, timestamp.month, timestamp.day) == (2001, 2, 3)
+
+    def test_damaged_archives(self):
+        archive = C64Archive(note="damaged")
+        archive.header.version = 2
+        archive.root = ArchiveDirectory(name="dir")
+        archive.root.append(ArchiveFile(name="file"))
+        archive.root["file"].write(b"0123456789")
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = bytearray(buffer.getvalue())
+        C64Archive.deserialize(io.BytesIO(data))
+        # padding after the records of a version 2 archive is ignored
+        C64Archive.deserialize(io.BytesIO(data + b"\r" * 20))
+        with self.assertRaisesRegex(ValueError, "'file' should hold 10 bytes.*only 7"):
+            C64Archive.deserialize(io.BytesIO(data[:-3]))
+        with self.assertRaisesRegex(ValueError, "record header is incomplete"):
+            C64Archive.deserialize(io.BytesIO(data[:80]))
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            C64Archive.deserialize(io.BytesIO(data[:48]))
+        file_header = 48 + 22
+        for offset, value, message in (
+            (0, 9, "unknown CAR archive type: 9"),
+            (file_header, 0x58, "cannot read the record 'file': unknown.*0x58"),
+            (file_header + 21, 1, "'file': unsupported compression type 1 .RLE"),
+            (file_header + 21, 7, "'file': unsupported compression type 7 .unknown"),
+        ):
+            damaged = bytearray(data)
+            damaged[offset] = value
+            with self.assertRaisesRegex(ValueError, message):
+                C64Archive.deserialize(io.BytesIO(damaged))
+
+    def test_lock_byte(self):
+        archive = C64Archive()
+        archive.root = ArchiveDirectory(name="dir")
+        archive.root.append(ArchiveFile(name="file"))
+        self.assertEqual(archive.root["file"].lock, 0)
+        archive.root["file"].lock = 1
+        archive.root.lock = 0x80
+        with self.assertRaises(ValueError):
+            archive.root.lock = 256
+        with io.BytesIO() as buffer:
+            archive.serialize(buffer)
+            data = buffer.getvalue()
+        self.assertEqual((data[49], data[71]), (0x80, 1))
+        archive = C64Archive.deserialize(io.BytesIO(data))
+        self.assertEqual((archive.root.lock, archive.root["file"].lock), (0x80, 1))
+
+    def test_iterating_a_single_file(self):
+        archive = C64Archive()
+        archive.root = ArchiveFile(name="file")
+        self.assertEqual(list(archive), [(["file"], archive.root)])
+
+    def test_error_messages(self):
+        archive = C64Archive()
+        archive.mkdir("a/b", sep="/", create_missing=True)
+        archive.touch("a/b/file", sep="/")
+        for call, message in (
+            (lambda: archive.ls("x", sep="/"), "no record named x"),
+            (lambda: archive.ls("a/b/file/x", sep="/"), "file is not a directory"),
+            (lambda: archive.rm("a/b", sep="/"), "directory is not empty: a/b"),
+            (lambda: archive.rm("a/x", sep="/"), "no record at a/x"),
+            (lambda: archive.rm("a", sep="/"), "directory is not empty: a"),
+            (lambda: archive.rm("x", sep="/"), "no record named x"),
+            (lambda: archive.mkdir("a/b", sep="/"), "directory already exists at a/b"),
+            (lambda: archive.mkdir("a/b/file", sep="/"), "file already exists"),
+            (lambda: archive.touch("a/b/file", sep="/"), "already exists at a/b/file"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                call()

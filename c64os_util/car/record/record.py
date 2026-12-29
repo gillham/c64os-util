@@ -32,7 +32,28 @@ class ArchiveRecord(abc.ABC):
             size=self.size,
             record_type=self.record_type,
             compression_type=self.compression_type,
+            lock=self.lock,
         )
+
+    @property
+    def lock(self) -> int:
+        """
+        Get the lock byte of the record: 0, unless the record is locked.
+
+        :return: The lock byte.
+        """
+        return getattr(self, "_lock", 0)
+
+    @lock.setter
+    def lock(self, value: int):
+        """
+        Set the lock byte of the record.
+
+        :param value: The new lock byte.
+        """
+        if not 0 <= value <= 0xFF:
+            raise ValueError(f"the lock byte must be 0 to 255: {value}")
+        self._lock = value
 
     @property
     def name(self) -> str:
@@ -215,7 +236,13 @@ class ArchiveFile(ArchiveRecord, io.BytesIO):  # type: ignore
             file_type=header.record_type,
             compression_type=header.compression_type,
         )
+        record.lock = header.lock
         copy_buffer(buffer, record, max_size=header.size)
+        if record.size != header.size:
+            raise ValueError(
+                f"truncated CAR archive: {header.name!r} should hold {header.size} "
+                f"bytes, but only {record.size} are left"
+            )
         return record
 
 
@@ -508,6 +535,7 @@ class ArchiveDirectory(ArchiveRecord, list):
         :return: The parsed directory record object.
         """
         directory = ArchiveDirectory(name=header.name)
+        directory.lock = header.lock
         for _ in range(header.size):
             child = ArchiveRecord.deserialize(buffer)
             directory.append(child)

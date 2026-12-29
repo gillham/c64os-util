@@ -93,11 +93,11 @@ class C64Archive:
         head = path[0]
         path = path[1:]
         if start is None or start.name != head:
-            raise ValueError()
+            raise ValueError(f"the archive contains no record named {head}")
         if not path:
             return start
         if not isinstance(start, ArchiveDirectory):
-            raise ValueError()
+            raise ValueError(f"{head} is not a directory")
         head = path[0]
         if create_directories and head not in start:
             start += [ArchiveDirectory(name=head)]
@@ -125,7 +125,7 @@ class C64Archive:
             parent += [child]
             return
         if self.root is not None:
-            raise ValueError()
+            raise ValueError("the archive already has a root record")
         self.root = child
 
     def ls(self, path: str, sep: str = os.path.sep):  # pylint: disable=C0103
@@ -151,11 +151,11 @@ class C64Archive:
         if self.root is not None and self.root.name == name:
             if isinstance(self.root, ArchiveDirectory):
                 if self.root.size and not recursive:
-                    raise ValueError()
+                    raise ValueError(f"directory is not empty: {name}")
             self.root = None
             return
         if not missing_ok:
-            raise ValueError()
+            raise ValueError(f"the archive contains no record named {name}")
 
     def rm(  # pylint: disable=C0103
         self,
@@ -188,16 +188,16 @@ class C64Archive:
         if not isinstance(parent, ArchiveDirectory) or tail not in parent:
             if missing_ok:
                 return
-            raise ValueError()
+            raise ValueError(f"the archive contains no record at {path}")
         if isinstance(parent[tail], ArchiveDirectory):
             if parent[tail].size and not recursive:
-                raise ValueError()
+                raise ValueError(f"directory is not empty: {path}")
         target = parent.get_child(tail)
         for i, child in enumerate(parent):
             if child is target:
                 del parent[i]
                 return
-        raise ValueError()
+        raise ValueError(f"the archive contains no record at {path}")
 
     def mkdir(
         self,
@@ -226,9 +226,9 @@ class C64Archive:
             self.__insert_path(record, parts, create_missing=create_missing)
             return record
         if not isinstance(record, ArchiveDirectory):
-            raise ValueError()
+            raise ValueError(f"a file already exists at {path}")
         if not exists_ok:
-            raise ValueError()
+            raise ValueError(f"a directory already exists at {path}")
         return record
 
     def touch(  # pylint: disable=R0913
@@ -266,7 +266,7 @@ class C64Archive:
                 copy_buffer(buffer, record)
                 record.seek(0)
             return record
-        raise ValueError()
+        raise ValueError(f"a record already exists at {path}")
 
     def walk(self):
         """
@@ -288,7 +288,7 @@ class C64Archive:
         if self.root is None:
             return
         if not isinstance(self.root, ArchiveDirectory):
-            yield self.root
+            yield [self.root.name], self.root
             return
         for path, record in self.walk():
             for file_rec in record.files():
@@ -303,14 +303,14 @@ class C64Archive:
         :return: The root record (if it matches the index or name).
         """
         if self.root is None:
-            raise KeyError()
+            raise KeyError(arg)
         if isinstance(arg, int):
             if arg == 0:
                 return self.root
-            raise KeyError()
+            raise KeyError(arg)
         if self.root.name == arg:
             return self.root
-        raise KeyError()
+        raise KeyError(arg)
 
     def __contains__(self, other):
         """
@@ -368,6 +368,7 @@ class C64Archive:
         )
         archive.header = header
         archive.root = ArchiveRecord.deserialize(contents)
+        # version 2 archives can end in padding, which is ignored
         if version == 3 and contents.tell() != len(payload):
             raise ValueError("unexpected data after CAR root record")
         return archive
