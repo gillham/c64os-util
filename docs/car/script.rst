@@ -175,13 +175,14 @@ merge, with a warning about the ones that are lost. ``--chain-updaters`` keeps t
 all: earlier ones are renamed (``updater-1.07``) and listed in
 ``settings/components.t`` ahead of the regular updater, so that C64 OS runs each of
 them in order the first time it starts up. This needs a ``components.t`` that lists
-the updater among the merged files; the 1.07 update provides one. Two cautions:
+the updater among the merged files; the 1.07 update provides one.
 
-* A chained updater runs with all the merged files in place, where it was written to
-  run with only those of its own update. Check what it does (``car check`` shows the
-  drive commands inside it) before relying on the result.
-* The way the booter handles the list was read from its code. A system with chained
-  updaters has not been started up on a real machine.
+A chained updater runs with all the merged files in place, where it was written to
+run with only those of its own update. Check what it does (``car check`` shows the
+drive commands inside it) before relying on the result. Chaining the updaters of
+1.07 and 1.09 was tried on a Commodore 64 Ultimate: a restore archive merged from 1.0
+through 1.09 started up, both updaters did their work, and C64 OS emptied
+``temporary`` afterwards.
 
 A restore archive merged with its updates therefore differs from one that C64 OS
 makes of an updated system: in what the updaters do, and in the files that a running
