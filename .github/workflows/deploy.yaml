@@ -11,12 +11,12 @@ jobs:
       local: ${{ steps.local.outputs.version }}
       remote: ${{ steps.remote.outputs.version }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Install poetry
         run: pipx install poetry
 
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.10'
 
@@ -45,12 +45,12 @@ jobs:
     needs: check-version
     if: ${{ needs.check-version.outputs.local != needs.check-version.outputs.remote }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Install poetry
         run: pipx install poetry
 
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.10'
 
