@@ -72,9 +72,7 @@ class CarCompressionType(enum.Enum):
             return CarCompressionType(val)
         except ValueError:
             kind = _UNSUPPORTED_COMPRESSION.get(val, "unknown")
-            raise ValueError(
-                f"unsupported compression type {val} ({kind})"
-            ) from None
+            raise ValueError(f"unsupported compression type {val} ({kind})") from None
 
 
 class CarRecordType(enum.Enum):

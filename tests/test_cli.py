@@ -351,7 +351,7 @@ class TestCarCLI(unittest.TestCase):
         )
         result = self.run_car("check", self.archive, self.archive)
         self.assertEqual(result.returncode, 0, result.stderr)
-        text = result.stdout.decode()
+        text = result.stdout.decode().replace("\r\n", "\n")
         self.assertIn("  Updates: 1.0 to 1.01\n", text)
         self.assertIn("  note: marks 1 file(s) for scratching: gone\n", text)
         self.assertIn("  warning: contains an updater program", text)
@@ -395,10 +395,10 @@ class TestCarCLI(unittest.TestCase):
         )
         self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
         archive = self.load(output)
-        self.assertEqual(
-            [record.name for record in archive.root],
-            ["main.o", "about.t", "icon", "extra"],
-        )
+        # the records of the archive come first, in whatever order they were read
+        names = [record.name for record in archive.root]
+        self.assertEqual(sorted(names[:2]), ["about.t", "main.o"])
+        self.assertEqual(names[2:], ["icon", "extra"])
         self.assertEqual(archive.root["icon"].file_type, CarRecordType.PRGFILE)
         self.assertEqual(archive.root["extra"]["help"]["topic"].getvalue(), b"HELP")
         self.assertEqual(archive.header.note, "FM radio")
@@ -465,7 +465,8 @@ class TestCarCLI(unittest.TestCase):
         self.assertEqual(lines[:2], ["type: install", "version: 3"])
         self.assertRegex(lines[2], r"^timestamp: \d{4}-\d\d-\d\d \d\d:\d\d$")
         self.assertEqual(lines[3], "note: FM radio")
-        self.assertEqual(self.run_car("i", self.archive, "note").stdout, b"FM radio\n")
+        result = self.run_car("i", self.archive, "note")
+        self.assertEqual(result.stdout.decode().splitlines(), ["FM radio"])
         for field, value in (
             ("note", "New note"),
             ("type", "restore"),
@@ -476,7 +477,7 @@ class TestCarCLI(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, b"")
             result = self.run_car("info", self.archive, field)
-            self.assertEqual(result.stdout.decode(), value + "\n")
+            self.assertEqual(result.stdout.decode().splitlines(), [value])
         archive = self.load(self.archive)
         self.assertEqual(archive.root["main.o"].getvalue(), b"\x00\x20\x60")
         self.assertEqual(self.run_car("info", self.archive, "note", "").returncode, 0)
@@ -580,12 +581,11 @@ class TestCarCLI(unittest.TestCase):
         )
 
     def test_scratch_records(self):
-        archive = self.create(
-            "--scratch", "about.t", "--scratch", "docs/old/gone", "--scratch", "about.t"
-        )
+        options = ("--scratch", "about.t", "--scratch", "docs/old/gone", "--sort")
+        archive = self.create(*options, "--scratch", "about.t")
         self.assertEqual(
             [(r.name, r.record_type.name) for r in archive.root if r.name != "docs"],
-            [("main.o", "PRGFILE"), ("about.t", "SCRATCH"), ("about.t", "SEQFILE")],
+            [("about.t", "SCRATCH"), ("about.t", "SEQFILE"), ("main.o", "PRGFILE")],
         )
         (gone,) = archive.root["docs"]["old"]
         self.assertEqual((gone.name, gone.record_type), ("gone", CarRecordType.SCRATCH))

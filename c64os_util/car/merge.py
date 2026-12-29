@@ -107,22 +107,25 @@ def merge(
     """
     if not archives:
         raise ValueError("there are no archives to merge")
+    roots = []
     for archive in archives:
         if not isinstance(archive.root, ArchiveDirectory):
             raise ValueError("only archives of a directory can be merged")
+        roots.append(archive.root)
     first = archives[0]
     if archive_type is None:
         archive_type = first.header.archive_type
     result = C64Archive(archive_type=archive_type, note=first.header.note)
     result.header.version = max(archive.header.version for archive in archives)
-    result.root = ArchiveDirectory(name=first.root.name)
+    target = ArchiveDirectory(name=roots[0].name)
+    result.root = target
     keep_scratch = archive_type == CarArchiveType.INSTALL
-    for index, archive in enumerate(archives):
+    for index, (archive, root) in enumerate(zip(archives, roots)):
         is_update = archive.header.archive_type == CarArchiveType.INSTALL
-        if index and not is_update and archive.root.name != result.root.name:
+        if index and not is_update and root.name != target.name:
             raise ValueError(
-                f"cannot merge the directory {archive.root.name} "
-                f"into {result.root.name}: their names differ"
+                f"cannot merge the directory {root.name} "
+                f"into {target.name}: their names differ"
             )
-        merge_records(result.root, archive.root, keep_scratch=keep_scratch)
+        merge_records(target, root, keep_scratch=keep_scratch)
     return result

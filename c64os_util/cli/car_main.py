@@ -33,7 +33,6 @@ from ..car.record.header import ArchiveRecordHeader
 from ..util import LC_CODEC
 from .car import car_parser
 
-
 #: Files that the host's file manager leaves behind, which are not archived.
 HOST_FILES = [".DS_Store", "._*", "Thumbs.db", "desktop.ini"]
 
@@ -69,17 +68,19 @@ def _read_file(path, args):
     return name, args.file_type, data
 
 
-def _collect_record(path, args, skip, included):
-    if path.resolve() in skip:
-        return None
+def _excluded(path, args):
     patterns = list(args.exclude)
     if not args.keep_host_files:
         patterns += HOST_FILES
-    for pattern in patterns:
-        if fnmatch.fnmatch(path.name, pattern):
-            return None
-        if fnmatch.fnmatch(path.as_posix(), pattern):
-            return None
+    return any(
+        fnmatch.fnmatch(path.name, pattern) or fnmatch.fnmatch(path.as_posix(), pattern)
+        for pattern in patterns
+    )
+
+
+def _collect_record(path, args, skip, included):
+    if path.resolve() in skip or _excluded(path, args):
+        return None
     if path.is_symlink():
         raise ValueError(f"symbolic links are not supported: {path}")
     if path.is_dir():
@@ -498,7 +499,7 @@ def main():
         "-v",
         "--version",
         action="version",
-        version="%(prog)s {version}".format(version=version),
+        version=f"%(prog)s {version}",
     )
     args = parser.parse_args()
     if not hasattr(args, "subcmd"):

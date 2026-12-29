@@ -19,7 +19,7 @@ class ArchiveRecordHeader:
     MAX_NAME_SIZE = 16
     SIZE = 22
 
-    def __init__(
+    def __init__(  # pylint: disable=R0913
         self,
         name: str = "",
         size: int = 0,

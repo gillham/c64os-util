@@ -183,13 +183,13 @@ def inspect(archive: C64Archive, name: str = "") -> ArchiveReport:
             report.to_version = match["to"]
             report.from_version = match["from"]
         updater = _find(root, UPDATER_PATH)
-        if updater is not None and not isinstance(updater, ArchiveDirectory):
+        if isinstance(updater, ArchiveFile):
             report.updater_size = updater.size
             report.updater_text = updater_strings(updater.getvalue())
         report.replaces_installer = _find(root, INSTALLER_PATH) is not None
     if archive.header.archive_type != CarArchiveType.GENERAL:
         version = _find(root, VERSION_PATH)
-        if version is not None and not isinstance(version, ArchiveDirectory):
+        if isinstance(version, ArchiveFile):
             text = version.getvalue().decode(LC_CODEC, errors="replace")
             report.system_version = text.strip() or None
     return report
@@ -427,7 +427,7 @@ def merge(  # pylint: disable=R0912,R0914
             if report.archive.header.archive_type == CarArchiveType.INSTALL
         ]
         label = _merged_label(updates) if len(updates) == len(reports) else None
-        if label is not None:
+        if label is not None and result.root is not None:
             result.root.name = label
     elif with_updater:
         listed = runs_updater(result.root)
