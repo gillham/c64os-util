@@ -4,9 +4,9 @@
 Creating and Listing Archives
 -----------------------------
 
-The ``create`` (``c``), ``list`` (``l``), ``extract`` (``e``) and ``check`` commands
-are implemented. The other subcommands are currently placeholders. After installing the project, use
-``car`` (or ``poetry run car``). From an uninstalled source checkout, use
+The commands are ``create`` (``c``), ``append`` (``a``), ``extract`` (``e``),
+``merge`` (``m``), ``list`` (``l``), ``info`` (``i``) and ``check``. After installing
+the project, use ``car`` (or ``poetry run car``). From an uninstalled source checkout, use
 ``python3 -m scripts.car`` from the project root instead.
 
 For example, package an application directory as a GENERAL archive::
@@ -118,6 +118,78 @@ extracted into the system directory (``os``; change it with ``--system``). Versi
 archives can mark files for scratching. These are left alone, with a warning, unless
 ``--scratch`` is given. Symbolic links in the destination are never written through.
 
+Appending
+~~~~~~~~~
+
+``append`` adds files and directories to an archive whose root is a directory. It
+reads them as ``create`` does, with the same options for names, types and filtering::
+
+   car append fmradio.car help icon.charset,seq -o fmradio2.car
+   car append -i fmradio.car topic,seq --base fmradio/help
+
+The result goes to standard output, to the file given with ``-o``, or back into the
+archive itself with ``-i``. New records go at the end of the root directory, or of the
+directory named with ``--base`` (a path that starts with the root name, as ``list``
+shows it). A directory that the archive already has is merged with the one added. A
+file that it already has is an error, unless ``--force`` is given to replace it. The
+creation time is kept, as are the type and note unless ``--type`` or ``--note``
+change them.
+
+Merging
+~~~~~~~
+
+``merge`` combines archives into a new one, applying them in the order given, as
+installing them one after another would::
+
+   car merge restore.car 1.01.update.car 1.02.update.car -o restore-1.02.car
+   car merge 1.07.update.car 1.08.update.car 1.09.update.car -o 1.07-1.09.car
+
+The first archive provides the root directory and, unless ``--type`` is given, the
+type of the result. The contents of an INSTALL archive that follows are added to that
+root, since its own root record is only a label; any other archive must have a root
+of the same name. Files replace earlier files of the same name. Records marked for
+scratching are carried out, unless the result is an INSTALL archive itself, which
+keeps them. The note is that of the first archive (of the last, for an INSTALL
+archive); set it with ``--note``.
+
+Merging C64 OS updates checks that each applies to the version that the ones before
+it leave behind, and stops if not (``--force`` merges them regardless). An update made
+from updates is labelled to match, such as ``n 1.09  <- 1.06``; ``--root-name`` sets
+another label.
+
+Every updater program is ``temporary/updater``, so only the last one survives a
+merge, with a warning about the ones that are lost. ``--chain-updaters`` keeps them
+all: earlier ones are renamed (``updater-1.07``) and listed in
+``settings/components.t`` ahead of the regular updater, so that C64 OS runs each of
+them in order the first time it starts up. This needs a ``components.t`` that lists
+the updater among the merged files; the 1.07 update provides one. Two cautions:
+
+* A chained updater runs with all the merged files in place, where it was written to
+  run with only those of its own update. Check what it does (``car check`` shows the
+  drive commands inside it) before relying on the result.
+* The way the booter handles the list was read from its code. A system with chained
+  updaters has not been started up on a real machine.
+
+A restore archive merged with its updates therefore differs from one that C64 OS
+makes of an updated system: in what the updaters do, and in the files that a running
+system creates for itself.
+
+Reading and changing the header
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``info`` prints the type, format version, creation time and note of an archive, or
+one of them. Given a value as well, it changes that field in the archive itself::
+
+   car info fmradio.car
+   car info fmradio.car note
+   car info fmradio.car note "FM Radio 5807"
+   car info fmradio.car timestamp "2025-02-21 00:55"
+   car info fmradio.car version 2
+
+The type is ``general``, ``restore`` or ``install``. A timestamp is written as
+``YYYY-MM-DD HH:MM``, or ``now``. The version is 2 or 3; changing it adds or removes
+the checksum.
+
 Checking C64 OS archives
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -131,9 +203,11 @@ For each archive it shows the header, the update label and versions (the root re
 of an update reads like ``k 1.07  <- 1.06``), and notes files marked for scratching and
 a replaced Installer. It warns about:
 
-* an updater program (``temporary/updater``), which C64 OS runs when it installs the
-  update. Extracting or merging the archive does not do what the updater does, so a
-  system built from the files alone lacks its changes. The text embedded in the
+* an updater program (``temporary/updater``), which C64 OS runs the first time it
+  starts up after installing the update (the booter runs it because
+  ``settings/components.t`` lists it as ``o/temporary/:updater``). Extracting or
+  merging the archive does not do what the updater does, so a system built from the
+  files alone lacks its changes until C64 OS has started up from it. The text embedded in the
   updater is shown, since it names the files the updater touches.
 * names that differ only by case.
 * an update whose label disagrees with its ``settings/version.t``.

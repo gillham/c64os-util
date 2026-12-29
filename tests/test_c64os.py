@@ -8,6 +8,7 @@ from c64os_util.car import (
     CarArchiveType,
     CarRecordType,
 )
+from c64os_util.util import LC_CODEC
 
 # the updater from the C64 OS 1.09 update: it sends one copy command to the drive
 UPDATER = bytes.fromhex(
@@ -105,3 +106,118 @@ class TestC64OS(unittest.TestCase):
         self.assertEqual(len(problems), 2)
         self.assertIn("#3 does not say which version", problems[0])
         self.assertIn("updater programs in #2", problems[1])
+
+
+COMPONENTS = ";First run updater\ro/temporary/:updater\r\rl/library/:memmap.o\r".encode(
+    LC_CODEC
+)
+
+
+class TestMerge(unittest.TestCase):
+    def setUp(self):
+        self.restore = make_archive(
+            "os",
+            CarArchiveType.RESTORE,
+            {"settings": {"version.t": b"1.0\r"}, "stale": b"1"},
+        )
+        self.first = make_update(
+            "1.0", "1.01", temporary={"updater": b"first"}, stale=None
+        )
+        self.first.root["settings"].append(ArchiveFile(name="components.t"))
+        self.first.root["settings"]["components.t"].write(COMPONENTS)
+        self.second = make_update("1.01", "1.02", temporary={"updater": b"second"})
+        self.third = make_update("1.02", "1.03", temporary={"updater": b"third"})
+
+    def merge(self, *archives, **options):
+        names = [f"#{index}" for index in range(len(archives))]
+        return c64os.merge(archives, names, **options)
+
+    def test_restore_with_updates(self):
+        archive, warnings = self.merge(self.restore, self.first, self.second)
+        self.assertEqual(archive.header.archive_type, CarArchiveType.RESTORE)
+        self.assertEqual(archive.root.name, "os")
+        self.assertNotIn("stale", archive.root)
+        self.assertEqual(archive.root["settings"]["version.t"].getvalue(), b"1.02\r")
+        self.assertEqual(
+            [(r.name, r.getvalue()) for r in archive.root["temporary"]],
+            [("updater", b"second")],
+        )
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("updater program in #1 is replaced by the one in #2", warnings[0])
+        self.assertIn("C64 OS will run it the first time", warnings[1])
+
+    def test_updater_that_nothing_runs(self):
+        _, (warning,) = self.merge(self.restore, make_update("1.0", "1.02"), self.third)
+        self.assertIn("has no settings/components.t", warning)
+        components = self.first.root["settings"]["components.t"]
+        components.seek(0)
+        components.write(COMPONENTS.replace(b"\rO/", b"\r#O/"))
+        _, (warning,) = self.merge(self.restore, self.first)
+        self.assertIn("its settings/components.t does not list it", warning)
+
+    def test_updates(self):
+        archive, warnings = self.merge(self.first, self.second, self.third)
+        self.assertEqual(archive.header.archive_type, CarArchiveType.INSTALL)
+        self.assertEqual(archive.root.name, "x 1.03  <- 1.0")
+        self.assertEqual(len(warnings), 2)
+        report = c64os.inspect(archive)
+        self.assertEqual(report.system_version, "1.03")
+        self.assertEqual(report.scratched, ["stale"])
+        self.assertEqual(report.warnings()[1:], [])
+
+    def test_chained_updaters(self):
+        archive, (_, warning) = self.merge(
+            self.restore, self.first, self.second, self.third, chain_updaters=True
+        )
+        self.assertIn("updater-1.01, updater-1.02, updater", warning)
+        self.assertEqual(
+            [(r.name, r.getvalue()) for r in archive.root["temporary"]],
+            [
+                ("updater-1.01", b"first"),
+                ("updater-1.02", b"second"),
+                ("updater", b"third"),
+            ],
+        )
+        self.assertEqual(
+            archive.root["settings"]["components.t"].getvalue(),
+            COMPONENTS.replace(
+                b"\r",
+                "\ro/temporary/:updater-1.01\ro/temporary/:updater-1.02\r".encode(
+                    LC_CODEC
+                ),
+                1,
+            ),
+        )
+        self.assertEqual(len(archive.root["settings"]), 2)
+
+    def test_chaining_needs_the_component_list(self):
+        with self.assertRaisesRegex(ValueError, "cannot chain updaters"):
+            self.merge(self.second, self.third, chain_updaters=True)
+        # nothing to chain: a single updater stays where it is
+        archive, warnings = self.merge(self.third, chain_updaters=True)
+        self.assertEqual(warnings, [])
+        self.assertEqual(archive.root["temporary"]["updater"].getvalue(), b"third")
+
+    def test_chained_names(self):
+        odd = make_archive(
+            "Patch", CarArchiveType.INSTALL, {"temporary": {"updater": b"odd"}}
+        )
+        again = make_update("1.01", "1.01", temporary={"updater": b"again"})
+        archive, _ = self.merge(
+            self.first, odd, again, self.second, chain_updaters=True
+        )
+        self.assertEqual(
+            [r.name for r in archive.root["temporary"]],
+            ["updater-1.01", "updater-1", "updater-2", "updater"],
+        )
+
+    def test_order(self):
+        with self.assertRaisesRegex(ValueError, "#1 updates 1.02 to 1.03.*--force"):
+            self.merge(self.first, self.third)
+        archive, warnings = self.merge(self.first, self.third, force=True)
+        self.assertIn("#1 updates 1.02 to 1.03", warnings[0])
+        self.assertEqual(archive.root.name, "x 1.03  <- 1.0")
+        patch = make_archive("Patch", CarArchiveType.INSTALL, {"a": b"1"})
+        archive, (warning,) = self.merge(make_update("1.0", "1.01"), patch)
+        self.assertIn("#1 does not say which version", warning)
+        self.assertEqual(archive.root.name, "x 1.01  <- 1.0")

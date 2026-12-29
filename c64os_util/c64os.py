@@ -11,15 +11,27 @@ import dataclasses
 import re
 import typing
 
-from .car import ArchiveDirectory, ArchiveRecord, C64Archive, CarArchiveType
+from .car import (
+    ArchiveDirectory,
+    ArchiveFile,
+    ArchiveRecord,
+    C64Archive,
+    CarArchiveType,
+)
 from .car.common import CarRecordType
 from .car.extract import case_collisions
+from .car.merge import merge as merge_archives
+from .car.record.header import ArchiveRecordHeader
 from .util import LC_CODEC
 
-#: A program that C64 OS runs when it installs the update which contains it.
+#: A program that C64 OS runs once, when it first starts up after installing the
+#: update which contains it.
 UPDATER_PATH = ("temporary", "updater")
 #: The utility that installs updates; some updates replace it.
 INSTALLER_PATH = ("utilities", "Installer")
+#: Lists what the booter loads and runs; from C64 OS 1.07 on, that includes the
+#: updater (``o/temporary/:updater``: run it if it is there).
+COMPONENTS_PATH = ("settings", "components.t")
 #: Holds the system version, e.g. ``1.07``.
 VERSION_PATH = ("settings", "version.t")
 #: The root record of an update is a label such as ``k 1.07  <- 1.06``.
@@ -107,8 +119,9 @@ class ArchiveReport:  # pylint: disable=R0902
             path = "/".join(UPDATER_PATH)
             warning = (
                 f"contains an updater program ({path}, {self.updater_size} bytes), "
-                "which C64 OS runs when it installs this update. Extracting or "
-                "merging the archive does not do what the updater does."
+                "which C64 OS runs the first time it starts up after installing "
+                "this update. Extracting or merging the archive does not do what "
+                "the updater does."
             )
             if self.updater_text:
                 warning += " Text inside it: " + " ".join(self.updater_text)
@@ -177,15 +190,13 @@ def inspect(archive: C64Archive, name: str = "") -> ArchiveReport:
     return report
 
 
-def check_sequence(reports: typing.Sequence[ArchiveReport]) -> typing.List[str]:
+def _sequence(
+    reports: typing.Sequence[ArchiveReport],
+) -> typing.Iterator[typing.Tuple[bool, str]]:
     """
-    Check that a series of archives (typically a RESTORE archive followed by updates)
-    can be applied one after another, in the order given.
-
-    :param reports: Reports on the archives, in order.
-    :return: The problems found.
+    Find the problems with the order of a series of archives. Each comes with a flag
+    that tells whether the order is known to be wrong, rather than uncheckable.
     """
-    problems = []
     current = None
     for report in reports:
         archive_type = report.archive.header.archive_type
@@ -194,17 +205,28 @@ def check_sequence(reports: typing.Sequence[ArchiveReport]) -> typing.List[str]:
         if archive_type != CarArchiveType.INSTALL:
             continue
         if report.to_version is None or report.from_version is None:
-            problems.append(
+            yield False, (
                 f"{report.name} does not say which version it applies to, so its "
                 "place in the order cannot be checked"
             )
             continue
         if current is not None and report.from_version.lower() != current.lower():
-            problems.append(
+            yield True, (
                 f"{report.name} updates {report.from_version} to {report.to_version}, "
                 f"but the archives before it leave the system at {current}"
             )
         current = report.to_version
+
+
+def check_sequence(reports: typing.Sequence[ArchiveReport]) -> typing.List[str]:
+    """
+    Check that a series of archives (typically a RESTORE archive followed by updates)
+    can be applied one after another, in the order given.
+
+    :param reports: Reports on the archives, in order.
+    :return: The problems found.
+    """
+    problems = [problem for _, problem in _sequence(reports)]
     updaters = [report.name for report in reports if report.has_updater]
     if updaters and len(reports) > 1:
         problems.append(
@@ -213,3 +235,172 @@ def check_sequence(reports: typing.Sequence[ArchiveReport]) -> typing.List[str]:
             "alone would lack their changes"
         )
     return problems
+
+
+def _components(root: typing.Optional[ArchiveRecord]) -> typing.Optional[ArchiveFile]:
+    record = _find(root, COMPONENTS_PATH)
+    return record if isinstance(record, ArchiveFile) else None
+
+
+def _component_line(name: str) -> bytes:
+    return f"o/{UPDATER_PATH[0]}/:{name}".encode(LC_CODEC)
+
+
+def runs_updater(root: typing.Optional[ArchiveRecord]) -> typing.Optional[bool]:
+    """
+    Check whether the boot components listed in a system directory include the
+    updater, so that C64 OS runs ``temporary/updater`` when it starts up.
+
+    :param root: The system directory.
+    :return: Whether the updater is listed, or None if there is no list to look in.
+    """
+    components = _components(root)
+    if components is None:
+        return None
+    lines = [line.strip() for line in components.getvalue().split(b"\r")]
+    return _component_line(UPDATER_PATH[1]) in lines
+
+
+def _chained_name(report: ArchiveReport, taken: typing.Collection[str]) -> str:
+    version = report.to_version or ""
+    if re.fullmatch(r"[0-9a-z.]{1,8}", version):
+        name = f"{UPDATER_PATH[1]}-{version}"
+        if name not in taken:
+            return name
+    number = 1
+    while f"{UPDATER_PATH[1]}-{number}" in taken:
+        number += 1
+    return f"{UPDATER_PATH[1]}-{number}"
+
+
+def _list_updaters(root: ArchiveDirectory, names: typing.Sequence[str]):
+    """
+    Add updaters to the boot components of a system directory, ahead of the regular
+    updater, so that C64 OS runs them all in order.
+    """
+    path = "/".join(COMPONENTS_PATH)
+    components = _components(root)
+    if components is None:
+        raise ValueError(
+            f"cannot chain updaters: the merged archive has no {path} to list them "
+            "in (C64 OS 1.07 introduced updaters, and its update provides the file)"
+        )
+    lines = components.getvalue().split(b"\r")
+    regular = _component_line(UPDATER_PATH[1])
+    position = [line.strip() for line in lines].index(regular)
+    lines[position:position] = [_component_line(name) for name in names]
+    replacement = ArchiveFile(name=components.name, file_type=components.file_type)
+    replacement.write(b"\r".join(lines))
+    parent = _find(root, COMPONENTS_PATH[:-1])
+    assert isinstance(parent, ArchiveDirectory)
+    position = parent.index(components)
+    del parent[position]
+    parent.insert(position, replacement)
+
+
+def _merged_label(reports: typing.Sequence[ArchiveReport]) -> typing.Optional[str]:
+    """
+    Get the label for an update made from a series of updates: that of the last one,
+    but updating from the version that the first one starts at.
+    """
+    first, last = reports[0], reports[-1]
+    if first.from_version is None or last.label is None or last.to_version is None:
+        return None
+    label = re.sub(r"<-\s*\S+\s*$", lambda _: f"<- {first.from_version}", last.label)
+    limit = ArchiveRecordHeader.MAX_NAME_SIZE
+    return label if len(label.encode(LC_CODEC)) <= limit else None
+
+
+def merge(  # pylint: disable=R0912,R0914
+    archives: typing.Sequence[C64Archive],
+    names: typing.Sequence[str],
+    archive_type: typing.Optional[CarArchiveType] = None,
+    chain_updaters: bool = False,
+    force: bool = False,
+) -> typing.Tuple[C64Archive, typing.List[str]]:
+    """
+    Combine archives into one (see :func:`c64os_util.car.merge.merge`), taking into
+    account what C64 OS makes of them: updates have to follow on from each other, an
+    update made from updates gets a label to match, and updater programs get in each
+    other's way.
+
+    All the updaters would be ``temporary/updater``, so only the last one survives.
+    Chaining keeps the earlier ones under names of their own, and lists them in
+    ``settings/components.t`` so that C64 OS runs each of them the first time it
+    starts up. That renames records of the archives passed in.
+
+    :param archives: The archives, in the order to apply them.
+    :param names: What to call the archives in messages (usually their file names).
+    :param archive_type: The type of the result (defaults to that of the first).
+    :param chain_updaters: Whether to keep every updater.
+    :param force: Whether to merge updates that do not follow on from each other.
+    :return: The combined archive, and warnings about it.
+    """
+    reports = [inspect(archive, name) for archive, name in zip(archives, names)]
+    warnings = []
+    for wrong, problem in _sequence(reports):
+        if wrong and not force:
+            raise ValueError(f"{problem} (merge them anyway with --force)")
+        warnings.append(problem)
+    with_updater = [report for report in reports if report.has_updater]
+    chained: typing.List[str] = []
+    if chain_updaters:
+        for report in with_updater[:-1]:
+            updater = _find(report.archive.root, UPDATER_PATH)
+            assert updater is not None
+            updater.name = _chained_name(report, chained)
+            chained.append(updater.name)
+    else:
+        for report in with_updater[:-1]:
+            warnings.append(
+                f"the updater program in {report.name} is replaced by the one in "
+                f"{with_updater[-1].name} and will never run (--chain-updaters "
+                "keeps them all)"
+            )
+    result = merge_archives(archives, archive_type=archive_type)
+    path = "/".join(UPDATER_PATH)
+    if result.header.archive_type == CarArchiveType.INSTALL:
+        result.header.note = archives[-1].header.note
+        updates = [
+            report
+            for report in reports
+            if report.archive.header.archive_type == CarArchiveType.INSTALL
+        ]
+        label = _merged_label(updates) if len(updates) == len(reports) else None
+        if label is not None:
+            result.root.name = label
+    elif with_updater:
+        listed = runs_updater(result.root)
+        if listed:
+            warnings.append(
+                f"the merged archive contains the updater program from "
+                f"{with_updater[-1].name} ({path}); C64 OS will run it the first "
+                "time that a system made from this archive starts up"
+            )
+        else:
+            warnings.append(
+                f"the merged archive contains the updater program from "
+                f"{with_updater[-1].name} ({path}), but "
+                + (
+                    f"has no {'/'.join(COMPONENTS_PATH)}"
+                    if listed is None
+                    else f"its {'/'.join(COMPONENTS_PATH)} does not list it"
+                )
+                + ", so nothing shows that C64 OS will run it"
+            )
+    if chained:
+        if not runs_updater(result.root):
+            raise ValueError(
+                "cannot chain updaters: the merged archive has no "
+                f"{'/'.join(COMPONENTS_PATH)} that runs {path} (C64 OS 1.07 "
+                "introduced updaters, and its update provides the file)"
+            )
+        assert isinstance(result.root, ArchiveDirectory)
+        _list_updaters(result.root, chained)
+        warnings.append(
+            "chained the updater programs to run in order when C64 OS starts up: "
+            + ", ".join(chained + [UPDATER_PATH[1]])
+            + ". Each then runs with all the merged files in place, not only "
+            "those of its own update"
+        )
+    return result, warnings

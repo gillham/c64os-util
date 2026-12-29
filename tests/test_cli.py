@@ -357,6 +357,217 @@ class TestCarCLI(unittest.TestCase):
         self.assertIn("  warning: contains an updater program", text)
         self.assertIn("Sequence:\n  warning: radio.car updates 1.0 to 1.01, but", text)
 
+    def write_archive(self, name, root, archive_type, tree, version=3):
+        def build(record_name, content):
+            if isinstance(content, dict):
+                record = ArchiveDirectory(name=record_name)
+                for child_name, child in content.items():
+                    record.append(build(child_name, child))
+                return record
+            if content is None:
+                return ArchiveFile(name=record_name, file_type=CarRecordType.SCRATCH)
+            record = ArchiveFile(name=record_name)
+            record.write(content)
+            return record
+
+        archive = C64Archive(archive_type=archive_type, note=name)
+        archive.header.version = version
+        archive.root = build(root, tree)
+        path = self.root / name
+        with path.open("wb") as destination:
+            archive.serialize(destination)
+        return path
+
+    def load(self, path):
+        with open(path, "rb") as source:
+            return C64Archive.deserialize(source)
+
+    def test_append(self):
+        self.create("--note", "FM radio")
+        created = self.load(self.archive).header.timestamp.to_datetime()
+        extra = self.root / "extra"
+        (extra / "help").mkdir(parents=True)
+        (extra / "help" / "topic").write_bytes(b"HELP")
+        (self.root / "icon,prg").write_bytes(b"ICON")
+        output = self.root / "more.car"
+        result = self.run_car(
+            "append", self.archive, self.root / "icon,prg", extra, "-o", output
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
+        archive = self.load(output)
+        self.assertEqual(
+            [record.name for record in archive.root],
+            ["main.o", "about.t", "icon", "extra"],
+        )
+        self.assertEqual(archive.root["icon"].file_type, CarRecordType.PRGFILE)
+        self.assertEqual(archive.root["extra"]["help"]["topic"].getvalue(), b"HELP")
+        self.assertEqual(archive.header.note, "FM radio")
+        self.assertEqual(archive.header.timestamp.to_datetime(), created)
+        self.assertEqual(len(self.load(self.archive).root), 2)
+
+        # in place, into a directory of the archive, merging with what is there
+        (extra / "help" / "other,seq").write_bytes(b"MORE")
+        options = ("--base", "fmradio/extra", "--sort", "--type", "install")
+        options += ("--note", "changed", "--remove-files")
+        result = self.run_car("append", "-i", output, extra / "help", *options)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"help already contains topic", result.stderr)
+        self.assertEqual(self.load(output).header.note, "FM radio")
+        (extra / "help" / "topic").write_bytes(b"NEW HELP")
+        result = self.run_car("a", "-i", "-f", output, extra / "help", *options)
+        self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
+        archive = self.load(output)
+        self.assertEqual(
+            [record.name for record in archive.root],
+            ["about.t", "extra", "icon", "main.o"],
+        )
+        help_dir = archive.root["extra"]["help"]
+        self.assertEqual([record.name for record in help_dir], ["other", "topic"])
+        self.assertEqual(help_dir["topic"].getvalue(), b"NEW HELP")
+        self.assertEqual(archive.header.archive_type, CarArchiveType.INSTALL)
+        self.assertEqual(archive.header.note, "changed")
+        self.assertEqual(list((extra / "help").iterdir()), [])
+
+    def test_append_output_and_errors(self):
+        archive = self.write_archive(
+            "two.car", "app", CarArchiveType.GENERAL, {"a": b"1"}, version=2
+        )
+        (self.root / "b").write_bytes(b"2")
+        result = self.run_car("append", archive, self.root / "b", "--prg")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        appended = C64Archive.deserialize(io.BytesIO(result.stdout))
+        self.assertEqual(appended.header.version, 2)
+        self.assertEqual(appended.root["b"].file_type, CarRecordType.PRGFILE)
+        single = self.root / "single.car"
+        self.assertEqual(
+            self.run_car("create", self.root / "b", "-o", single).returncode, 0
+        )
+        previous = archive.read_bytes()
+        for arguments, message in (
+            ((archive, self.root / "missing"), b"not a regular file or directory"),
+            ((archive, archive), b"cannot append the archive to itself"),
+            ((archive, self.root / "b", "--base", "app/a"), b"only be appended to a"),
+            ((archive, self.root / "b", "--base", "nope"), b"path not found"),
+            ((archive, self.root / "b", "--exclude", "b"), b"no input records"),
+            ((single, self.root / "b"), b"only be appended to a directory"),
+        ):
+            result = self.run_car("append", "-i", *arguments)
+            self.assertEqual(result.returncode, 1, arguments)
+            self.assertIn(message, result.stderr)
+        self.assertEqual(archive.read_bytes(), previous)
+        self.assertNotEqual(self.run_car("apppend", archive, "b").returncode, 0)
+
+    def test_info(self):
+        self.create("--note", "FM radio", "--type", "install")
+        result = self.run_car("info", self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.decode().splitlines()
+        self.assertEqual(lines[:2], ["type: install", "version: 3"])
+        self.assertRegex(lines[2], r"^timestamp: \d{4}-\d\d-\d\d \d\d:\d\d$")
+        self.assertEqual(lines[3], "note: FM radio")
+        self.assertEqual(self.run_car("i", self.archive, "note").stdout, b"FM radio\n")
+        for field, value in (
+            ("note", "New note"),
+            ("type", "restore"),
+            ("timestamp", "2025-02-21 00:55"),
+            ("version", "2"),
+        ):
+            result = self.run_car("info", self.archive, field, value)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            result = self.run_car("info", self.archive, field)
+            self.assertEqual(result.stdout.decode(), value + "\n")
+        archive = self.load(self.archive)
+        self.assertEqual(archive.root["main.o"].getvalue(), b"\x00\x20\x60")
+        self.assertEqual(self.run_car("info", self.archive, "note", "").returncode, 0)
+        self.assertEqual(self.load(self.archive).header.note, "")
+        self.assertEqual(
+            self.run_car("info", self.archive, "timestamp", "now").returncode, 0
+        )
+        previous = self.archive.read_bytes()
+        for field, value, message in (
+            ("note", "x" * 32, b"note is longer"),
+            ("type", "special", b"type must be one of"),
+            ("timestamp", "yesterday", b"not a timestamp"),
+            ("timestamp", "1899-12-31 23:59", b"cannot hold the year 1899"),
+            ("version", "4", b"version must be 2 or 3"),
+        ):
+            result = self.run_car("info", self.archive, field, value)
+            self.assertEqual(result.returncode, 1, value)
+            self.assertIn(message, result.stderr)
+        self.assertEqual(self.archive.read_bytes(), previous)
+
+    def test_merge(self):
+        components = "o/temporary/:updater\r".encode("petscii_c64en_lc")
+        restore = self.write_archive(
+            "restore.car",
+            "os",
+            CarArchiveType.RESTORE,
+            {"settings": {"version.t": b"1.0\r"}, "z": b"1", "stale": b"2"},
+            version=2,
+        )
+        first = self.write_archive(
+            "first.car",
+            "x 1.01  <- 1.0",
+            CarArchiveType.INSTALL,
+            {
+                "settings": {"version.t": b"1.01\r", "components.t": components},
+                "temporary": {"updater": b"first"},
+                "stale": None,
+            },
+        )
+        second = self.write_archive(
+            "second.car",
+            "x 1.02  <- 1.01",
+            CarArchiveType.INSTALL,
+            {"settings": {"version.t": b"1.02\r"}, "temporary": {"updater": b"second"}},
+        )
+        output = self.root / "merged.car"
+        result = self.run_car("merge", restore, first, second, "-o", output, "--sort")
+        self.assertEqual((result.returncode, result.stdout), (0, b""), result.stderr)
+        self.assertIn(b"updater program in first.car is replaced", result.stderr)
+        self.assertIn(b"C64 OS will run it the first time", result.stderr)
+        archive = self.load(output)
+        self.assertEqual(archive.header.archive_type, CarArchiveType.RESTORE)
+        self.assertEqual(archive.header.note, "restore.car")
+        self.assertEqual(
+            [record.name for record in archive.root], ["settings", "temporary", "z"]
+        )
+        self.assertEqual(archive.root["settings"]["version.t"].getvalue(), b"1.02\r")
+        self.assertEqual(archive.root["temporary"]["updater"].getvalue(), b"second")
+
+        options = ("--chain-updaters", "--note", "All of it", "--type", "general")
+        options += ("--root-name", "sys")
+        result = self.run_car("m", restore, first, second, *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"chained the updater programs", result.stderr)
+        archive = C64Archive.deserialize(io.BytesIO(result.stdout))
+        self.assertEqual(archive.header.archive_type, CarArchiveType.GENERAL)
+        self.assertEqual(archive.header.note, "All of it")
+        self.assertEqual(archive.root.name, "sys")
+        self.assertEqual(
+            [record.name for record in archive.root["temporary"]],
+            ["updater-1.01", "updater"],
+        )
+
+        result = self.run_car("merge", first, second, "-o", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = self.load(output)
+        self.assertEqual(archive.header.archive_type, CarArchiveType.INSTALL)
+        self.assertEqual(archive.root.name, "x 1.02  <- 1.0")
+        self.assertEqual(archive.header.note, "second.car")
+        self.assertEqual(archive.root[-1].record_type, CarRecordType.SCRATCH)
+
+        previous = output.read_bytes()
+        result = self.run_car("merge", restore, second, "-o", output)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"second.car updates 1.01 to 1.02", result.stderr)
+        self.assertIn(b"--force", result.stderr)
+        self.assertEqual(output.read_bytes(), previous)
+        result = self.run_car("merge", restore, second, "-o", output, "--force")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"warning: second.car updates 1.01 to 1.02", result.stderr)
+
     def test_errors(self):
         cases = (
             (),

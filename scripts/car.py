@@ -24,6 +24,8 @@ from c64os_util.car.extract import (
     parse_ultimate_name,
     parse_x00,
 )
+from c64os_util.car.header import ArchiveTimestamp
+from c64os_util.car.merge import merge_records, sort_records
 from c64os_util.car.record.header import ArchiveRecordHeader
 from c64os_util.cli import car_parser
 from c64os_util.util import LC_CODEC
@@ -60,8 +62,8 @@ def _read_file(path, args):
     return name, args.file_type, data
 
 
-def _collect_record(path, args, output_path, included):
-    if output_path is not None and path.resolve() == output_path:
+def _collect_record(path, args, skip, included):
+    if path.resolve() in skip:
         return None
     if args.exclude and (
         fnmatch.fnmatch(path.name, args.exclude)
@@ -79,7 +81,7 @@ def _collect_record(path, args, output_path, included):
         for child in children:
             if child.is_dir() and not args.recursive:
                 continue
-            child_record = _collect_record(child, args, output_path, included)
+            child_record = _collect_record(child, args, skip, included)
             if child_record is not None:
                 record.append(child_record)
         if args.no_empty_dir and not record:
@@ -92,6 +94,44 @@ def _collect_record(path, args, output_path, included):
     record.write(data)
     included.append(path)
     return record
+
+
+def _load(path):
+    with open(path, "rb") as source:
+        return C64Archive.deserialize(source)
+
+
+def _write_archive(archive, output):
+    """
+    Write an archive to a path (replacing a file there only once the whole archive
+    is on disk), or to an open binary stream.
+    """
+    with io.BytesIO() as buffer:
+        archive.serialize(buffer)
+        payload = buffer.getvalue()
+    if not isinstance(output, (str, Path)):
+        output.write(payload)
+        output.flush()
+        return
+    output_path = Path(output).resolve()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=output_path.parent, prefix=".car-", delete=False
+        ) as destination:
+            temporary = Path(destination.name)
+            destination.write(payload)
+        os.replace(temporary, output_path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _apply_header_options(archive, args):
+    if args.type is not None:
+        archive.header.archive_type = CarArchiveType[args.type.upper()]
+    if args.note is not None:
+        archive.header.note = args.note
 
 
 def do_create(args):
@@ -109,7 +149,7 @@ def do_create(args):
     included = []
     records = []
     for path in inputs:
-        record = _collect_record(path, args, output_path, included)
+        record = _collect_record(path, args, {output_path}, included)
         if record is not None:
             records.append(record)
     if not records:
@@ -122,31 +162,49 @@ def do_create(args):
             archive.root.append(record)
     if args.root_name is not None:
         archive.root.name = _record_name(args.root_name)
-    with io.BytesIO() as buffer:
-        archive.serialize(buffer)
-        payload = buffer.getvalue()
-    if output_path is None:
-        args.output.write(payload)
-        args.output.flush()
-    else:
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=output_path.parent, prefix=".car-", delete=False
-            ) as destination:
-                temporary = Path(destination.name)
-                destination.write(payload)
-            os.replace(temporary, output_path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+    _write_archive(archive, args.output)
     if args.remove_files:
         for path in dict.fromkeys(included):
             path.unlink()
 
 
 def do_append(args):
-    print(args)
+    archive = _load(args.archive)
+    try:
+        target = archive.ls(args.base, sep="/") if args.base else archive.root
+    except (ValueError, KeyError) as error:
+        raise ValueError(f"path not found in archive: {args.base}") from error
+    if not isinstance(target, ArchiveDirectory):
+        raise ValueError(
+            "files can only be appended to a directory: "
+            f"{args.base or 'the archive holds a single file'}"
+        )
+    output = args.archive if args.in_place else args.output
+    # keep the archive itself, and the file being written, out of the archive
+    skip = {Path(args.archive).resolve()}
+    if isinstance(output, str):
+        skip.add(Path(output).resolve())
+    inputs = [Path(name).absolute() for name in args.file]
+    if args.sort:
+        inputs.sort(key=lambda path: path.name)
+    included = []
+    records = []
+    for path in inputs:
+        if path.resolve() in skip:
+            raise ValueError(f"cannot append the archive to itself: {path}")
+        record = _collect_record(path, args, skip, included)
+        if record is not None:
+            records.append(record)
+    if not records:
+        raise ValueError("no input records remain after filtering")
+    merge_records(target, records, replace=args.force)
+    _apply_header_options(archive, args)
+    if args.sort:
+        sort_records(archive.root)
+    _write_archive(archive, output)
+    if args.remove_files:
+        for path in dict.fromkeys(included):
+            path.unlink()
 
 
 def _warn(message):
@@ -189,9 +247,9 @@ def do_extract(args):
         if c64os.inspect(archive, name).has_updater:
             _warn(
                 f"{name} contains an updater program ({'/'.join(c64os.UPDATER_PATH)}), "
-                "which C64 OS runs when it installs this update. It is extracted as "
-                "an ordinary file, so the result lacks the updater's changes "
-                f"(see: car check {name})."
+                "which C64 OS runs when it starts up after installing this update. "
+                "It is extracted as an ordinary file, so the result lacks the "
+                f"updater's changes (see: car check {name})."
             )
         extractor.add(archive)
     for warning in extractor.warnings:
@@ -238,7 +296,25 @@ def do_check(args):
 
 
 def do_merge(args):
-    print(args)
+    archives = [_load(path) for path in args.archive]
+    names = [os.path.basename(path) for path in args.archive]
+    archive, warnings = c64os.merge(
+        archives,
+        names,
+        archive_type=CarArchiveType[args.type.upper()] if args.type else None,
+        chain_updaters=args.chain_updaters,
+        force=args.force,
+    )
+    sys.stderr.reconfigure(errors="replace")
+    for warning in warnings:
+        _warn(warning)
+    if args.note is not None:
+        archive.header.note = args.note
+    if args.root_name is not None:
+        archive.root.name = _record_name(args.root_name)
+    if args.sort:
+        sort_records(archive.root)
+    _write_archive(archive, args.output)
 
 
 def do_list(args):
@@ -271,8 +347,59 @@ def _list_record(record, path, depth):
             _list_record(child, f"{path}/{child.name}", depth - 1)
 
 
+def _parse_timestamp(value):
+    if value == "now":
+        return datetime.datetime.now(datetime.timezone.utc)
+    try:
+        return datetime.datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(
+            f"not a timestamp (use YYYY-MM-DD HH:MM, or now): {value!r}"
+        ) from error
+
+
+def _set_field(header, field, value):
+    if field == "type":
+        names = [archive_type.name.lower() for archive_type in CarArchiveType]
+        if value.lower() not in names:
+            raise ValueError(f"type must be one of {', '.join(names)}: {value!r}")
+        header.archive_type = CarArchiveType[value.upper()]
+    elif field == "note":
+        header.note = value
+    elif field == "timestamp":
+        timestamp = ArchiveTimestamp.from_datetime(_parse_timestamp(value))
+        if not 1900 <= timestamp.year <= 2155:
+            raise ValueError(f"archives cannot hold the year {timestamp.year}")
+        header.timestamp = timestamp
+    elif value not in ("2", "3"):
+        raise ValueError(f"version must be 2 or 3: {value!r}")
+    else:
+        header.version = int(value)
+
+
 def do_info(args):
-    print(args)
+    archive = _load(args.archive)
+    header = archive.header
+    if args.value is not None:
+        if args.field is None:
+            raise ValueError("name the field to change")
+        _set_field(header, args.field, args.value)
+        # check that the changed header can be written before touching the file
+        header.serialize(io.BytesIO())
+        _write_archive(archive, args.archive)
+        return
+    fields = {
+        "type": header.archive_type.name.lower(),
+        "version": str(header.version),
+        "timestamp": f"{header.timestamp.to_datetime():%Y-%m-%d %H:%M}",
+        "note": header.note,
+    }
+    sys.stdout.reconfigure(errors="replace")
+    if args.field is not None:
+        print(fields[args.field])
+        return
+    for field, value in fields.items():
+        print(f"{field}: {value}")
 
 
 def main():
