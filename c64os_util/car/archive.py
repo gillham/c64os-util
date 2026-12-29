@@ -3,8 +3,10 @@ High-level API for working with C64 Archives.
 """
 
 import datetime
+import io
 import os
 import typing
+import zlib
 
 from ..util import copy_buffer
 from .common import CarArchiveType, CarCompressionType, CarRecordType
@@ -22,14 +24,15 @@ class C64Archive:
     def __init__(
         self,
         archive_type: CarArchiveType = CarArchiveType.GENERAL,
-        timestamp: datetime.datetime = datetime.datetime.utcnow(),
+        timestamp: typing.Optional[datetime.datetime] = None,
         note: str = "",
     ):
         """
         Create a new ``C64Archive`` object from scratch.
 
         :param archive_type: The type of archive to create.
-        :param timestamp: The archive creation timestamp.
+        :param timestamp: The archive creation timestamp (defaults to now, in local
+            time).
         :param note: A message to store in the archive 'note' field.
         """
         self.header = ArchiveHeader(
@@ -91,11 +94,11 @@ class C64Archive:
         head = path[0]
         path = path[1:]
         if start is None or start.name != head:
-            raise ValueError()
+            raise ValueError(f"the archive contains no record named {head}")
         if not path:
             return start
         if not isinstance(start, ArchiveDirectory):
-            raise ValueError()
+            raise ValueError(f"{head} is not a directory")
         head = path[0]
         if create_directories and head not in start:
             start += [ArchiveDirectory(name=head)]
@@ -118,12 +121,12 @@ class C64Archive:
         """
         if len(path):
             if create_missing and self.root is None:
-                self.root = ArchiveDirectory(name=path[-1])
+                self.root = ArchiveDirectory(name=path[0])
             parent = self._find_path(self.root, path, create_directories=create_missing)
             parent += [child]
             return
         if self.root is not None:
-            raise ValueError()
+            raise ValueError("the archive already has a root record")
         self.root = child
 
     def ls(self, path: str, sep: str = os.path.sep):  # pylint: disable=C0103
@@ -149,11 +152,11 @@ class C64Archive:
         if self.root is not None and self.root.name == name:
             if isinstance(self.root, ArchiveDirectory):
                 if self.root.size and not recursive:
-                    raise ValueError()
+                    raise ValueError(f"directory is not empty: {name}")
             self.root = None
             return
         if not missing_ok:
-            raise ValueError()
+            raise ValueError(f"the archive contains no record named {name}")
 
     def rm(  # pylint: disable=C0103
         self,
@@ -177,22 +180,25 @@ class C64Archive:
         if not parts:
             self._rm_root(tail, missing_ok, recursive)
             return
-        parent = self._find_path(self.root, parts)
-        if parent is None:
-            if not missing_ok:
-                raise ValueError()
-            return
-        if not missing_ok:
-            if tail not in parent:
-                raise ValueError()
+        try:
+            parent = self._find_path(self.root, parts)
+        except (ValueError, KeyError):
+            if missing_ok:
+                return
+            raise
+        if not isinstance(parent, ArchiveDirectory) or tail not in parent:
+            if missing_ok:
+                return
+            raise ValueError(f"the archive contains no record at {path}")
         if isinstance(parent[tail], ArchiveDirectory):
             if parent[tail].size and not recursive:
-                raise ValueError()
+                raise ValueError(f"directory is not empty: {path}")
+        target = parent.get_child(tail)
         for i, child in enumerate(parent):
-            if child.name == tail:
+            if child is target:
                 del parent[i]
                 return
-        raise ValueError()
+        raise ValueError(f"the archive contains no record at {path}")
 
     def mkdir(
         self,
@@ -221,9 +227,9 @@ class C64Archive:
             self.__insert_path(record, parts, create_missing=create_missing)
             return record
         if not isinstance(record, ArchiveDirectory):
-            raise ValueError()
+            raise ValueError(f"a file already exists at {path}")
         if not exists_ok:
-            raise ValueError()
+            raise ValueError(f"a directory already exists at {path}")
         return record
 
     def touch(  # pylint: disable=R0913
@@ -261,7 +267,7 @@ class C64Archive:
                 copy_buffer(buffer, record)
                 record.seek(0)
             return record
-        raise ValueError()
+        raise ValueError(f"a record already exists at {path}")
 
     def walk(self):
         """
@@ -283,7 +289,7 @@ class C64Archive:
         if self.root is None:
             return
         if not isinstance(self.root, ArchiveDirectory):
-            yield self.root
+            yield [self.root.name], self.root
             return
         for path, record in self.walk():
             for file_rec in record.files():
@@ -298,14 +304,14 @@ class C64Archive:
         :return: The root record (if it matches the index or name).
         """
         if self.root is None:
-            raise KeyError()
+            raise KeyError(arg)
         if isinstance(arg, int):
             if arg == 0:
                 return self.root
-            raise KeyError()
+            raise KeyError(arg)
         if self.root.name == arg:
             return self.root
-        raise KeyError()
+        raise KeyError(arg)
 
     def __contains__(self, other):
         """
@@ -326,9 +332,14 @@ class C64Archive:
 
         :param buffer: The buffer into which to write.
         """
-        self.header.serialize(buffer)
-        if self.root is not None:
-            self.root.serialize(buffer)
+        with io.BytesIO() as contents:
+            self.header.serialize(contents)
+            if self.root is not None:
+                self.root.serialize(contents)
+            payload = contents.getvalue()
+        buffer.write(payload)
+        if self.header.version == 3:
+            buffer.write(zlib.crc32(payload).to_bytes(4, "little"))
 
     @staticmethod
     def deserialize(buffer: typing.BinaryIO) -> "C64Archive":
@@ -338,11 +349,27 @@ class C64Archive:
         :param buffer: The buffer from which to read.
         :return: The parsed archive object.
         """
-        header = ArchiveHeader.deserialize(buffer)
+        payload = buffer.read()
+        if len(payload) < 48:
+            raise ValueError("truncated CAR header")
+        version = payload[11]
+        if version == 3:
+            if len(payload) < 52:
+                raise ValueError("missing CAR checksum")
+            expected = int.from_bytes(payload[-4:], "little")
+            if zlib.crc32(payload[:-4]) != expected:
+                raise ValueError("CAR checksum mismatch")
+            payload = payload[:-4]
+        contents = io.BytesIO(payload)
+        header = ArchiveHeader.deserialize(contents)
         archive = C64Archive(
             archive_type=header.archive_type,
             timestamp=header.timestamp.to_datetime(),
             note=header.note,
         )
-        archive.root = ArchiveRecord.deserialize(buffer)
+        archive.header = header
+        archive.root = ArchiveRecord.deserialize(contents)
+        # version 2 archives can end in padding, which is ignored
+        if version == 3 and contents.tell() != len(payload):
+            raise ValueError("unexpected data after CAR root record")
         return archive

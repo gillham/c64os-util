@@ -9,6 +9,33 @@ import sys
 from ..car import CarArchiveType, CarRecordType
 
 
+def _input_filter_arguments(subparser):
+    subparser.add_argument(
+        "--exclude",
+        type=str,
+        action="append",
+        default=[],
+        help="exclude files matching the provided glob-style wildcard pattern "
+        "(can be given more than once)",
+    )
+    subparser.add_argument(
+        "--keep-host-files",
+        action="store_true",
+        help="also archive the files that file managers leave behind, which are "
+        "skipped otherwise (.DS_Store, ._*, Thumbs.db, desktop.ini)",
+    )
+    subparser.add_argument(
+        "--scratch",
+        type=str,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="add a record that marks a file for scratching (deleting) when the "
+        "archive is installed; the path is relative to the archive's root, with / "
+        "between directories (can be given more than once)",
+    )
+
+
 def _create_parser(subparsers):
     subparser = subparsers.add_parser(
         "create", aliases=["c"], help="create a new archive"
@@ -17,7 +44,7 @@ def _create_parser(subparsers):
         "file",
         type=str,
         nargs="+",
-        help="path to file or directory to be added to archive",
+        help="input paths; ,prg/,seq suffixes set type and are stripped from names",
     )
     subparser.add_argument(
         "-o",
@@ -33,6 +60,22 @@ def _create_parser(subparsers):
         help="set the archive type (default: general)",
     )
     subparser.add_argument("--note", type=str, help="set the archive note field")
+    subparser.add_argument(
+        "--root-name", type=str, help="override the top-level file or directory name"
+    )
+    group = subparser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--wrap",
+        action="store_true",
+        help="read PC64 .P00/.S00 containers (as written by extract --wrap), taking "
+        "each file's name and type from its container",
+    )
+    group.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="read names as the Ultimate 64 / Commodore 64 Ultimate software IEC "
+        "drive stores them (as written by extract --ultimate)",
+    )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
         "-s",
@@ -40,7 +83,7 @@ def _create_parser(subparsers):
         dest="file_type",
         action="store_const",
         const=CarRecordType.SEQFILE,
-        help="add files using the SEQ type (default)",
+        help="default to SEQ for files without a ,prg/,seq suffix (default)",
     )
     group.add_argument(
         "-p",
@@ -48,7 +91,7 @@ def _create_parser(subparsers):
         dest="file_type",
         action="store_const",
         const=CarRecordType.PRGFILE,
-        help="add files using the PRG type",
+        help="default to PRG for files without a ,prg/,seq suffix",
     )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
@@ -70,11 +113,7 @@ def _create_parser(subparsers):
         action="store_true",
         help="remove files from disk after adding them to the archive",
     )
-    subparser.add_argument(
-        "--exclude",
-        type=str,
-        help="exclude files matching the provided glob-style wildcard pattern",
-    )
+    _input_filter_arguments(subparser)
     subparser.add_argument(
         "--sort",
         action="store_true",
@@ -93,14 +132,28 @@ def _create_parser(subparsers):
 
 def _append_parser(subparsers):
     subparser = subparsers.add_parser(
-        "apppend", aliases=["a"], help="append files to the end of an archive"
+        "append", aliases=["a"], help="append files to the end of an archive"
     )
     subparser.add_argument("archive", type=str, help="path to archive file")
     subparser.add_argument(
         "file",
         type=str,
         nargs="+",
-        help="path to file or directory to be added to archive",
+        help="input paths; ,prg/,seq suffixes set type and are stripped from names",
+    )
+    subparser.add_argument(
+        "-b",
+        "--base",
+        type=str,
+        default="",
+        help="directory within the archive to add to, as a path that starts with "
+        "the archive's root (defaults to the root)",
+    )
+    subparser.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="replace files that the archive already contains (instead of failing)",
     )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
@@ -125,12 +178,25 @@ def _append_parser(subparsers):
     subparser.add_argument("--note", type=str, help="change the archive note field")
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
+        "--wrap",
+        action="store_true",
+        help="read PC64 .P00/.S00 containers (as written by extract --wrap), taking "
+        "each file's name and type from its container",
+    )
+    group.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="read names as the Ultimate 64 / Commodore 64 Ultimate software IEC "
+        "drive stores them (as written by extract --ultimate)",
+    )
+    group = subparser.add_mutually_exclusive_group()
+    group.add_argument(
         "-s",
         "--seq",
         dest="file_type",
         action="store_const",
         const=CarRecordType.SEQFILE,
-        help="add files using the SEQ type (default)",
+        help="default to SEQ for files without a ,prg/,seq suffix (default)",
     )
     group.add_argument(
         "-p",
@@ -138,7 +204,7 @@ def _append_parser(subparsers):
         dest="file_type",
         action="store_const",
         const=CarRecordType.PRGFILE,
-        help="add files using the PRG type",
+        help="default to PRG for files without a ,prg/,seq suffix",
     )
     group = subparser.add_mutually_exclusive_group()
     group.add_argument(
@@ -160,11 +226,7 @@ def _append_parser(subparsers):
         action="store_true",
         help="remove files from disk after adding them to the archive",
     )
-    subparser.add_argument(
-        "--exclude",
-        type=str,
-        help="exclude files matching the provided glob-style wildcard pattern",
-    )
+    _input_filter_arguments(subparser)
     subparser.add_argument(
         "--sort",
         action="store_true",
@@ -207,14 +269,83 @@ def _extract_parser(subparsers):
     group.add_argument(
         "-k", "--skip", action="store_true", help="silently skip over existing files"
     )
+    group = subparser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--wrap",
+        action="store_true",
+        help="wrap files in PC64 .P00/.S00 containers, which keep the exact C64 "
+        "name (so names differing only by case do not overwrite each other)",
+    )
+    group.add_argument(
+        "--plain",
+        action="store_true",
+        help="use bare file names, without the ,prg/,seq suffix (file types are lost)",
+    )
+    group.add_argument(
+        "--ultimate",
+        action="store_true",
+        help="use the names of the Ultimate 64 / Commodore 64 Ultimate software IEC "
+        "drive: NAME.prg and NAME.seq, with shifted and special characters written "
+        "as {XX} hex codes (also for SD2IEC firmware that uses the same format)",
+    )
+    subparser.add_argument(
+        "--scratch",
+        action="store_true",
+        help="delete the files that an archive marks for scratching",
+    )
+    subparser.add_argument(
+        "--system",
+        type=str,
+        default="os",
+        help="directory that the contents of install archives go into (default: os)",
+    )
+    subparser.add_argument(
+        "--boot-ultimate",
+        action="store_true",
+        help="make an extracted C64 OS system ready to start up from the software "
+        "IEC drive of an Ultimate 64 / Commodore 64 Ultimate: put the c64os and "
+        "c64os setup programs (from the system's c64tools) beside the system "
+        "directory, and enable the u64iec.r driver in settings/components.t; "
+        "usually given along with --ultimate",
+    )
+    subparser.add_argument(
+        "--verbose", action="store_true", help="print each step as it is carried out"
+    )
     subparser.set_defaults(subcmd="extract", output=os.getcwd())
+
+
+def _check_parser(subparsers):
+    subparser = subparsers.add_parser(
+        "check",
+        help="report what C64 OS would make of archives, and warn about contents "
+        "(such as updater programs) that plain extraction does not account for",
+    )
+    subparser.add_argument(
+        "archive",
+        type=str,
+        nargs="+",
+        help="path to archive file; give a restore archive and its updates in "
+        "order to check that they follow on from each other",
+    )
+    subparser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit with an error if there is anything to warn about",
+    )
+    subparser.set_defaults(subcmd="check")
 
 
 def _merge_parser(subparsers):
     subparser = subparsers.add_parser(
         "merge", aliases=["m"], help="merge multiple archives into one"
     )
-    subparser.add_argument("archive", type=str, nargs="+", help="path to archive file")
+    subparser.add_argument(
+        "archive",
+        type=str,
+        nargs="+",
+        help="path to archive file; later archives are applied over earlier ones, "
+        "so give a restore archive and its updates (or a series of updates) in order",
+    )
     subparser.add_argument(
         "-o",
         "--output",
@@ -226,9 +357,27 @@ def _merge_parser(subparsers):
         "--type",
         type=str,
         choices=[t.name.lower() for t in CarArchiveType],
-        help="change the archive type",
+        help="set the archive type (default: that of the first archive)",
     )
-    subparser.add_argument("--note", type=str, help="change the archive note field.")
+    subparser.add_argument("--note", type=str, help="change the archive note field")
+    subparser.add_argument(
+        "--root-name",
+        type=str,
+        help="override the name of the root record (for an update, its label)",
+    )
+    subparser.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="merge C64 OS updates even if they do not follow on from each other",
+    )
+    subparser.add_argument(
+        "--chain-updaters",
+        action="store_true",
+        help="keep the updater program of every C64 OS update (instead of only the "
+        "last) and list them all in settings/components.t, so that C64 OS runs "
+        "each of them when it next starts up",
+    )
     subparser.add_argument(
         "--sort",
         action="store_true",
@@ -246,11 +395,16 @@ def _list_parser(subparsers):
     subparser.add_argument(
         "base",
         type=str,
+        nargs="?",
         default="",
         help="base starting path within the archive (defaults to root)",
     )
     subparser.add_argument(
-        "-n", "--depth", type=int, default=-1, help="limit list to n directories deep"
+        "-n",
+        "--depth",
+        type=int,
+        default=-1,
+        help="levels below the starting record (0: start only; -1: unlimited)",
     )
     subparser.set_defaults(subcmd="list")
 
@@ -263,15 +417,18 @@ def _info_parser(subparsers):
     subparser.add_argument(
         "field",
         type=str,
-        choices=["type", "note", "timestamp"],
-        help="field to read from or write to",
+        nargs="?",
+        default=None,
+        choices=["type", "version", "timestamp", "note"],
+        help="field to read from or write to (omit to read them all)",
     )
     subparser.add_argument(
         "value",
         type=str,
         nargs="?",
         default=None,
-        help="new value to write (omit for read)",
+        help="new value to write, changing the archive in place (omit for read); "
+        "a timestamp is written as YYYY-MM-DD HH:MM, or now",
     )
     subparser.set_defaults(subcmd="info")
 
@@ -294,4 +451,5 @@ def car_parser():
     _merge_parser(subparsers)
     _list_parser(subparsers)
     _info_parser(subparsers)
+    _check_parser(subparsers)
     return parser

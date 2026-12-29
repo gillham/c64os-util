@@ -10,6 +10,8 @@ UC_CODEC = "petscii_c64en_uc"
 
 # charmaps generated from:
 # http://www.df.lth.se/~triad/krad/recode/petscii.html
+# except that 0xA4 is mapped to "_", which is how C64 OS uses it. (The original maps
+# both 0xA4 and 0xE4 to U+2581, so 0xA4 could not be encoded again.)
 
 LC_CHARMAP = (
     "\uFFFE\uFFFE\uFFFE\uFFFE\uFFFE\uF100\uFFFE\uFFFE"
@@ -32,7 +34,7 @@ LC_CHARMAP = (
     "\uF116\uF111\uF113\uF115\uF117\u000A\u000F\uFFFE"
     "\uF105\uF11E\uF11B\u000C\uF121\uF106\uF107\uF108"
     "\uF109\uF10A\uF10B\uF10C\uF10D\uF11D\uF10E\uF10F"
-    "\u00A0\u258C\u2584\u2594\u2581\u258F\u2592\u2595"
+    "\u00A0\u258C\u2584\u2594\u005F\u258F\u2592\u2595"
     "\uF12F\uF13A\uF130\u251C\uF134\u2514\u2510\u2582"
     "\u250C\u2534\u252C\u2524\u258E\u258D\uF131\uF132"
     "\uF133\u2583\u2713\uF135\uF136\u2518\uF137\uF138"
@@ -67,7 +69,7 @@ UC_CHARMAP = (
     "\uF116\uF111\uF113\uF115\uF117\u000A\u000F\uFFFE"
     "\uF105\uF11E\uF11B\u000C\uF121\uF106\uF107\uF108"
     "\uF109\uF10A\uF10B\uF10C\uF10D\uF11D\uF10E\uF10F"
-    "\u00A0\u258C\u2584\u2594\u2581\u258F\u2592\u2595"
+    "\u00A0\u258C\u2584\u2594\u005F\u258F\u2592\u2595"
     "\uF12F\u25E4\uF130\u251C\uF134\u2514\u2510\u2582"
     "\u250C\u2534\u252C\u2524\u258E\u258D\uF131\uF132"
     "\uF133\u2583\uF12D\uF135\uF136\u2518\uF137\uF138"
@@ -81,13 +83,39 @@ UC_CHARMAP = (
     "\uF133\u2583\uF12D\uF135\uF136\u2518\uF137\u03C0"
 )
 
+UNDEFINED = "\uFFFE"
+
+# Several PETSCII ranges are duplicates of one another. When encoding, prefer the
+# codes that a C64 actually produces: $C0-$DF over $60-$7F, and $A0-$BF over $E0-$FF.
+ENCODE_PRIORITY = (
+    *range(0x00, 0x60),
+    *range(0x80, 0xE0),
+    *range(0x60, 0x80),
+    *range(0xE0, 0x100),
+)
+
+
+def encoding_table(charmap: str) -> typing.Dict[int, int]:
+    """
+    Build an encoding table from a character map. Where several PETSCII codes share
+    a character, the code that comes first in ``ENCODE_PRIORITY`` is used.
+    :param charmap: The character map (one character per PETSCII code).
+    :return: A mapping of unicode code points to PETSCII codes.
+    """
+    encoding: typing.Dict[int, int] = {}
+    for byte in ENCODE_PRIORITY:
+        if charmap[byte] != UNDEFINED:
+            encoding.setdefault(ord(charmap[byte]), byte)
+    return encoding
+
+
 DECODING_TABLES = {
     LC_CODEC: LC_CHARMAP,
     UC_CODEC: UC_CHARMAP,
 }
 
 ENCODING_TABLES = {
-    key: codecs.charmap_build(DECODING_TABLES[key]) for key in [LC_CODEC, UC_CODEC]
+    key: encoding_table(DECODING_TABLES[key]) for key in [LC_CODEC, UC_CODEC]
 }
 
 

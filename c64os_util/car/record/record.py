@@ -32,7 +32,28 @@ class ArchiveRecord(abc.ABC):
             size=self.size,
             record_type=self.record_type,
             compression_type=self.compression_type,
+            lock=self.lock,
         )
+
+    @property
+    def lock(self) -> int:
+        """
+        Get the lock byte of the record: 0, unless the record is locked.
+
+        :return: The lock byte.
+        """
+        return getattr(self, "_lock", 0)
+
+    @lock.setter
+    def lock(self, value: int):
+        """
+        Set the lock byte of the record.
+
+        :param value: The new lock byte.
+        """
+        if not 0 <= value <= 0xFF:
+            raise ValueError(f"the lock byte must be 0 to 255: {value}")
+        self._lock = value
 
     @property
     def name(self) -> str:
@@ -50,7 +71,11 @@ class ArchiveRecord(abc.ABC):
 
         :param value: The new record name.
         """
-        assert len(value) <= ArchiveRecordHeader.MAX_NAME_SIZE
+        if len(value) > ArchiveRecordHeader.MAX_NAME_SIZE:
+            raise ValueError(
+                f"record name is longer than {ArchiveRecordHeader.MAX_NAME_SIZE} "
+                f"characters: {value!r}"
+            )
         self._name = value
 
     @property
@@ -211,7 +236,13 @@ class ArchiveFile(ArchiveRecord, io.BytesIO):  # type: ignore
             file_type=header.record_type,
             compression_type=header.compression_type,
         )
+        record.lock = header.lock
         copy_buffer(buffer, record, max_size=header.size)
+        if record.size != header.size:
+            raise ValueError(
+                f"truncated CAR archive: {header.name!r} should hold {header.size} "
+                f"bytes, but only {record.size} are left"
+            )
         return record
 
 
@@ -221,7 +252,9 @@ class ArchiveDirectory(ArchiveRecord, list):
     in a filesystem, archive directories can contain files or other (nested)
     directories. In an archive, a directory cannot have more than one entry
     with the same name (names must be unique among children) -- even if one of
-    those entries is a directory and the other is a file.
+    those entries is a directory and the other is a file. The one exception is a
+    SCRATCH record, which can share its name with another entry: the archive then
+    deletes the old file before installing the new one.
 
     ArchiveDirectory is a list; children can be directly inserted or removed.instance
     Inserting a new child can raise a ValueError if the directory already has
@@ -284,14 +317,18 @@ class ArchiveDirectory(ArchiveRecord, list):
 
     def get_child(self, name: str) -> typing.Optional[ArchiveRecord]:
         """
-        Get a child record by name.
+        Get a child record by name. If a SCRATCH record shares its name with another
+        record, the other record is returned.
 
         :return: The child record, or None if no children exist by that name.
         """
+        scratch = None
         for child in self:
             if child.name == name:
-                return child
-        return None
+                if child.record_type != CarRecordType.SCRATCH:
+                    return child
+                scratch = child
+        return scratch
 
     def keys(self):
         """
@@ -354,6 +391,16 @@ class ArchiveDirectory(ArchiveRecord, list):
             return dup
         return super().__add__(other)
 
+    def __iadd__(self, other):
+        """
+        Append all the items in the given list as children of this directory.
+
+        :param other: List of records to be appended.
+        :return: This directory.
+        """
+        self.extend(other)
+        return self
+
     def __contains__(self, other):
         """
         Check whether the given record is contained within this directory.
@@ -380,7 +427,8 @@ class ArchiveDirectory(ArchiveRecord, list):
         """
         Append all the items in the given list as children of this directory.
         """
-        super().extend(self._validate(item) for item in other)
+        for item in other:
+            self.append(item)
 
     def _validate(self, record: ArchiveRecord) -> ArchiveRecord:
         """
@@ -391,12 +439,15 @@ class ArchiveDirectory(ArchiveRecord, list):
         """
         if not isinstance(record, ArchiveRecord):
             raise ValueError("a directory can only contain files or other directories")
-        child = self.get_child(record.name)
-        if child is not None:
-            raise ValueError(
-                "a directory or file already exists in "
-                f"{self.name} with name {child.name}"
-            )
+        is_scratch = record.record_type == CarRecordType.SCRATCH
+        for child in self:
+            if child.name != record.name:
+                continue
+            if (child.record_type == CarRecordType.SCRATCH) == is_scratch:
+                raise ValueError(
+                    "a directory or file already exists in "
+                    f"{self.name} with name {child.name}"
+                )
         return record
 
     def merge(self, other: "ArchiveDirectory"):
@@ -411,6 +462,12 @@ class ArchiveDirectory(ArchiveRecord, list):
             try:
                 self_child = self[child.name]
             except KeyError:
+                self.append(child)
+                continue
+            if (
+                self_child.record_type == CarRecordType.SCRATCH
+                and child.record_type != CarRecordType.SCRATCH
+            ):
                 self.append(child)
                 continue
             if not isinstance(child, ArchiveDirectory):
@@ -478,6 +535,7 @@ class ArchiveDirectory(ArchiveRecord, list):
         :return: The parsed directory record object.
         """
         directory = ArchiveDirectory(name=header.name)
+        directory.lock = header.lock
         for _ in range(header.size):
             child = ArchiveRecord.deserialize(buffer)
             directory.append(child)
