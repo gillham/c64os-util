@@ -9,6 +9,33 @@ import sys
 from ..car import CarArchiveType, CarRecordType
 
 
+def _input_filter_arguments(subparser):
+    subparser.add_argument(
+        "--exclude",
+        type=str,
+        action="append",
+        default=[],
+        help="exclude files matching the provided glob-style wildcard pattern "
+        "(can be given more than once)",
+    )
+    subparser.add_argument(
+        "--keep-host-files",
+        action="store_true",
+        help="also archive the files that file managers leave behind, which are "
+        "skipped otherwise (.DS_Store, ._*, Thumbs.db, desktop.ini)",
+    )
+    subparser.add_argument(
+        "--scratch",
+        type=str,
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="add a record that marks a file for scratching (deleting) when the "
+        "archive is installed; the path is relative to the archive's root, with / "
+        "between directories (can be given more than once)",
+    )
+
+
 def _create_parser(subparsers):
     subparser = subparsers.add_parser(
         "create", aliases=["c"], help="create a new archive"
@@ -86,11 +113,7 @@ def _create_parser(subparsers):
         action="store_true",
         help="remove files from disk after adding them to the archive",
     )
-    subparser.add_argument(
-        "--exclude",
-        type=str,
-        help="exclude files matching the provided glob-style wildcard pattern",
-    )
+    _input_filter_arguments(subparser)
     subparser.add_argument(
         "--sort",
         action="store_true",
@@ -203,11 +226,7 @@ def _append_parser(subparsers):
         action="store_true",
         help="remove files from disk after adding them to the archive",
     )
-    subparser.add_argument(
-        "--exclude",
-        type=str,
-        help="exclude files matching the provided glob-style wildcard pattern",
-    )
+    _input_filter_arguments(subparser)
     subparser.add_argument(
         "--sort",
         action="store_true",
@@ -298,6 +317,11 @@ def _check_parser(subparsers):
         nargs="+",
         help="path to archive file; give a restore archive and its updates in "
         "order to check that they follow on from each other",
+    )
+    subparser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit with an error if there is anything to warn about",
     )
     subparser.set_defaults(subcmd="check")
 

@@ -31,7 +31,8 @@ class C64Archive:
         Create a new ``C64Archive`` object from scratch.
 
         :param archive_type: The type of archive to create.
-        :param timestamp: The archive creation timestamp (defaults to now, in UTC).
+        :param timestamp: The archive creation timestamp (defaults to now, in local
+            time).
         :param note: A message to store in the archive 'note' field.
         """
         self.header = ArchiveHeader(

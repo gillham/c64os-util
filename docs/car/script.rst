@@ -52,8 +52,11 @@ Filtering and output
 ~~~~~~~~~~~~~~~~~~~~
 
 ``--exclude`` accepts a shell-style wildcard pattern matched against each input's
-basename or full path. Quote the pattern to prevent shell expansion. Excluded
-directories are not traversed. ``--no-empty-dir`` omits directories left empty
+basename or full path, and can be given more than once. Quote the pattern to prevent
+shell expansion. Excluded directories are not traversed. The files that file managers
+leave behind (``.DS_Store``, ``._*``, ``Thumbs.db``, ``desktop.ini``) are skipped
+unless ``--keep-host-files`` is given; other names that start with a dot are
+archived, since C64 OS uses some itself. ``--no-empty-dir`` omits directories left empty
 after filtering. ``--sort`` sorts inputs and directory entries by name.
 
 Without ``-o``, ``create`` writes binary CAR data to stdout, suitable for shell
@@ -64,12 +67,22 @@ automatically. The output cannot be an explicitly supplied input file.
 excluded files and source directories are retained. If filtering leaves no root
 record, creation fails without replacing an existing archive.
 
+An update can mark files of the installed system for scratching (deleting).
+``--scratch`` adds such a record, and can be given more than once. Its path is relative
+to the root of the archive::
+
+   car create update --type install --root-name "x 1.10  <- 1.09" \
+      --scratch "docs/old notes.t" -o 1.10.update.car
+
+A scratch record may share its name with a file in the archive; the old file is then
+scratched before the new one is installed.
+
 Listing
 ~~~~~~~
 
 ``list`` displays the archive type, CAR format version, creation time, optional note,
 and each record's type, size, and path. The creation time is shown as stored in the
-archive, which has no time zone; ``create`` stores UTC.
+archive, which has no time zone; ``create`` stores local time, as C64 OS does.
 File sizes are bytes; directory sizes are immediate child counts.
 Type ``SCR`` marks a file to be scratched (deleted) when the archive is installed.
 An optional base path selects a record within the archive::
@@ -213,7 +226,8 @@ a replaced Installer. It warns about:
 * an update whose label disagrees with its ``settings/version.t``.
 
 Given several archives, it also checks that each update applies to the version the
-ones before it leave behind. ``extract`` repeats the updater warning.
+ones before it leave behind. With ``--strict`` the command fails if it has anything
+to warn about, for use in build scripts. ``extract`` repeats the updater warning.
 
 Reference
 ---------

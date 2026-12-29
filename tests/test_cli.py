@@ -568,6 +568,63 @@ class TestCarCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"warning: second.car updates 1.01 to 1.02", result.stderr)
 
+    def test_host_files_and_exclude_patterns(self):
+        for name in (".DS_Store", "._main.o,prg", "Thumbs.db", ".memos", "b.bak"):
+            (self.app / name).write_bytes(b"x")
+        archive = self.create("--sort", "--exclude", "*.bak", "--exclude", "about*")
+        self.assertEqual([r.name for r in archive.root], [".memos", "main.o"])
+        archive = self.create("--sort", "--keep-host-files", "--exclude", "*.bak")
+        self.assertEqual(
+            [r.name for r in archive.root],
+            [".DS_Store", "._main.o", ".memos", "Thumbs.db", "about.t", "main.o"],
+        )
+
+    def test_scratch_records(self):
+        archive = self.create(
+            "--scratch", "about.t", "--scratch", "docs/old/gone", "--scratch", "about.t"
+        )
+        self.assertEqual(
+            [(r.name, r.record_type.name) for r in archive.root if r.name != "docs"],
+            [("main.o", "PRGFILE"), ("about.t", "SCRATCH"), ("about.t", "SEQFILE")],
+        )
+        (gone,) = archive.root["docs"]["old"]
+        self.assertEqual((gone.name, gone.record_type), ("gone", CarRecordType.SCRATCH))
+        (self.root / "new").write_bytes(b"x")
+        result = self.run_car(
+            "append", "-i", self.archive, self.root / "new", "--scratch", "docs/other"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = self.load(self.archive)
+        self.assertEqual([r.name for r in archive.root["docs"]], ["old", "other"])
+        (self.app / "docs").mkdir()
+        (self.app / "docs" / "note").write_bytes(b"x")
+        for path, message in (
+            ("docs", b"cannot scratch docs: it is a directory"),
+            ("main.o/x", b"main.o is a file"),
+            ("a//b", b"archive names must contain"),
+        ):
+            result = self.run_car("create", self.app, "--scratch", path)
+            self.assertEqual(result.returncode, 1, path)
+            self.assertIn(message, result.stderr)
+        result = self.run_car("create", self.app / "main.o,prg", "--scratch", "x")
+        self.assertIn(b"single file cannot scratch", result.stderr)
+
+    def test_check_strict(self):
+        self.create()
+        result = self.run_car("check", "--strict", self.archive)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        update = self.write_archive(
+            "update.car",
+            "x 1.01  <- 1.0",
+            CarArchiveType.INSTALL,
+            {"temporary": {"updater": b"\x00\x50\x60"}},
+        )
+        self.assertEqual(self.run_car("check", update).returncode, 0)
+        result = self.run_car("check", "--strict", update)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"warning: contains an updater program", result.stdout)
+        self.assertIn(b"1 warning(s), and --strict was given", result.stderr)
+
     def test_errors(self):
         cases = (
             (),

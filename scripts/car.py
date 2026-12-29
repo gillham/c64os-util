@@ -31,6 +31,10 @@ from c64os_util.cli import car_parser
 from c64os_util.util import LC_CODEC
 
 
+#: Files that the host's file manager leaves behind, which are not archived.
+HOST_FILES = [".DS_Store", "._*", "Thumbs.db", "desktop.ini"]
+
+
 def _record_name(name):
     limit = ArchiveRecordHeader.MAX_NAME_SIZE
     if not name or len(name.encode(LC_CODEC)) > limit:
@@ -65,11 +69,14 @@ def _read_file(path, args):
 def _collect_record(path, args, skip, included):
     if path.resolve() in skip:
         return None
-    if args.exclude and (
-        fnmatch.fnmatch(path.name, args.exclude)
-        or fnmatch.fnmatch(path.as_posix(), args.exclude)
-    ):
-        return None
+    patterns = list(args.exclude)
+    if not args.keep_host_files:
+        patterns += HOST_FILES
+    for pattern in patterns:
+        if fnmatch.fnmatch(path.name, pattern):
+            return None
+        if fnmatch.fnmatch(path.as_posix(), pattern):
+            return None
     if path.is_symlink():
         raise ValueError(f"symbolic links are not supported: {path}")
     if path.is_dir():
@@ -134,6 +141,37 @@ def _apply_header_options(archive, args):
         archive.header.note = args.note
 
 
+def _add_scratch_records(root, args):
+    """
+    Add the records that mark files for scratching (see --scratch).
+    """
+    for path in args.scratch:
+        if not isinstance(root, ArchiveDirectory):
+            raise ValueError("an archive of a single file cannot scratch files")
+        *parents, name = [_record_name(part) for part in path.split("/")]
+        directory = root
+        for parent in parents:
+            child = directory.get_child(parent)
+            if child is None:
+                child = ArchiveDirectory(name=parent)
+                directory.append(child)
+            if not isinstance(child, ArchiveDirectory):
+                raise ValueError(f"cannot scratch {path}: {parent} is a file")
+            directory = child
+        names = [(child.name, child.record_type) for child in directory]
+        if (name, CarRecordType.SCRATCH) in names:
+            continue
+        if isinstance(directory.get_child(name), ArchiveDirectory):
+            raise ValueError(f"cannot scratch {path}: it is a directory")
+        # the file is scratched before a new one of the same name is installed
+        position = len(directory)
+        if name in directory:
+            position = [child_name for child_name, _ in names].index(name)
+        directory.insert(
+            position, ArchiveFile(name=name, file_type=CarRecordType.SCRATCH)
+        )
+
+
 def do_create(args):
     output_path = Path(args.output).resolve() if isinstance(args.output, str) else None
     inputs = [Path(name).absolute() for name in args.file]
@@ -143,7 +181,6 @@ def do_create(args):
         inputs.sort(key=lambda path: path.name)
     archive = C64Archive(
         archive_type=CarArchiveType[args.type.upper()],
-        timestamp=datetime.datetime.now(datetime.timezone.utc),
         note=args.note,
     )
     included = []
@@ -162,6 +199,7 @@ def do_create(args):
             archive.root.append(record)
     if args.root_name is not None:
         archive.root.name = _record_name(args.root_name)
+    _add_scratch_records(archive.root, args)
     _write_archive(archive, args.output)
     if args.remove_files:
         for path in dict.fromkeys(included):
@@ -198,6 +236,7 @@ def do_append(args):
     if not records:
         raise ValueError("no input records remain after filtering")
     merge_records(target, records, replace=args.force)
+    _add_scratch_records(archive.root, args)
     _apply_header_options(archive, args)
     if args.sort:
         sort_records(archive.root)
@@ -260,6 +299,7 @@ def do_extract(args):
 def do_check(args):
     sys.stdout.reconfigure(errors="replace")
     reports = []
+    warnings = 0
     for path in args.archive:
         with open(path, "rb") as source:
             archive = C64Archive.deserialize(source)
@@ -286,6 +326,7 @@ def do_check(args):
             print(f"  note: {note}")
         for warning in report.warnings():
             print(f"  warning: {warning}")
+            warnings += 1
     if len(reports) > 1:
         problems = c64os.check_sequence(reports)
         print("Sequence:")
@@ -293,6 +334,9 @@ def do_check(args):
             print(f"  warning: {problem}")
         if not problems:
             print("  no problems found")
+        warnings += len(problems)
+    if args.strict and warnings:
+        raise ValueError(f"{warnings} warning(s), and --strict was given")
 
 
 def do_merge(args):
@@ -349,7 +393,7 @@ def _list_record(record, path, depth):
 
 def _parse_timestamp(value):
     if value == "now":
-        return datetime.datetime.now(datetime.timezone.utc)
+        return datetime.datetime.now()
     try:
         return datetime.datetime.fromisoformat(value)
     except ValueError as error:
