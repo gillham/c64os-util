@@ -291,9 +291,10 @@ def do_extract(args):
     )
     sys.stderr.reconfigure(errors="replace")
     sys.stdout.reconfigure(errors="replace")
+    archives = []
     for path in args.archive:
-        with open(path, "rb") as source:
-            archive = C64Archive.deserialize(source)
+        archive = _load(path)
+        archives.append(archive)
         name = os.path.basename(path)
         if c64os.inspect(archive, name).has_updater:
             _warn(
@@ -303,6 +304,11 @@ def do_extract(args):
                 f"updater's changes (see: car check {name})."
             )
         extractor.add(archive)
+    if args.boot_ultimate:
+        programs, components = c64os.ultimate_boot_records(archives, args.system)
+        for program in programs:
+            extractor.place(program)
+        extractor.place(components, args.system, *c64os.COMPONENTS_PATH[:-1])
     for warning in extractor.warnings:
         _warn(warning)
     extractor.run(log=print if args.verbose else None)

@@ -316,6 +316,21 @@ class Extractor:  # pylint: disable=R0902
             )
             self._unscratched = []
 
+    def place(self, record: ArchiveRecord, *directories: str):
+        """
+        Plan the extraction of a single record, on top of what is planned already.
+
+        :param record: The record.
+        :param directories: The record names of the directories (within the output
+            directory) to put it in, outermost first.
+        :raises: ValueError
+        """
+        parent = self.output
+        for directory in directories:
+            parent = parent / self._host_name(directory)
+            self._directory(parent)
+        self._record(record, parent)
+
     def run(self, log: typing.Optional[typing.Callable[[str], None]] = None):
         """
         Carry out the planned extraction.

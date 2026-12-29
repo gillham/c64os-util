@@ -32,6 +32,11 @@ INSTALLER_PATH = ("utilities", "Installer")
 #: Lists what the booter loads and runs; from C64 OS 1.07 on, that includes the
 #: updater (``o/temporary/:updater``: run it if it is there).
 COMPONENTS_PATH = ("settings", "components.t")
+#: The programs that start C64 OS and set it up, which go beside the system directory.
+BOOT_PROGRAMS = (("c64tools", "c64os"), ("c64tools", "c64os setup"))
+#: The boot component for the software IEC drive of the Ultimate 64 and Commodore 64
+#: Ultimate. It is listed in ``components.t``, but commented out.
+U64IEC_COMPONENT = "r/library/:u64iec.r"
 #: Holds the system version, e.g. ``1.07``.
 VERSION_PATH = ("settings", "version.t")
 #: The root record of an update is a label such as ``k 1.07  <- 1.06``.
@@ -188,6 +193,61 @@ def inspect(archive: C64Archive, name: str = "") -> ArchiveReport:
             text = version.getvalue().decode(LC_CODEC, errors="replace")
             report.system_version = text.strip() or None
     return report
+
+
+def _copy(record: ArchiveFile, data: typing.Optional[bytes] = None) -> ArchiveFile:
+    duplicate = ArchiveFile(name=record.name, file_type=record.file_type)
+    duplicate.write(record.getvalue() if data is None else data)
+    return duplicate
+
+
+def ultimate_boot_records(
+    archives: typing.Sequence[C64Archive], system: str = "os"
+) -> typing.Tuple[typing.List[ArchiveFile], ArchiveFile]:
+    """
+    Get what a system extracted from archives needs, beyond its own files, to start
+    up from the software IEC drive of an Ultimate 64 or Commodore 64 Ultimate: the
+    programs that start and set up C64 OS, which belong beside the system directory,
+    and a ``settings/components.t`` that loads the driver for that drive.
+
+    :param archives: The archives, in the order they are extracted.
+    :param system: The name of the system directory.
+    :return: The programs, and the replacement for ``settings/components.t``.
+    :raises: ValueError
+    """
+    paths = BOOT_PROGRAMS + (COMPONENTS_PATH,)
+    found: typing.Dict[typing.Tuple[str, ...], ArchiveFile] = {}
+    for archive in archives:
+        root = archive.root
+        is_update = archive.header.archive_type == CarArchiveType.INSTALL
+        if root is None or not (is_update or root.name == system):
+            continue
+        for path in paths:
+            record = _find(root, path)
+            if not isinstance(record, ArchiveFile):
+                continue
+            if record.record_type == CarRecordType.SCRATCH:
+                found.pop(path, None)
+            else:
+                found[path] = record
+    missing = ["/".join(path) for path in paths if path not in found]
+    if missing:
+        raise ValueError(
+            f"cannot make the system start up: the archives hold no {system}/"
+            + f", {system}/".join(missing)
+        )
+    enabled = U64IEC_COMPONENT.encode(LC_CODEC)
+    lines = found[COMPONENTS_PATH].getvalue().split(b"\r")
+    stripped = [line.strip() for line in lines]
+    if enabled not in stripped:
+        if b"#" + enabled not in stripped:
+            raise ValueError(
+                f"cannot make the system start up: {'/'.join(COMPONENTS_PATH)} does "
+                f"not mention {U64IEC_COMPONENT} (it comes with C64 OS 1.07)"
+            )
+        lines[stripped.index(b"#" + enabled)] = enabled
+    components = _copy(found[COMPONENTS_PATH], b"\r".join(lines))
+    return [_copy(found[path]) for path in BOOT_PROGRAMS], components
 
 
 def _sequence(

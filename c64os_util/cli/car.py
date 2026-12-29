@@ -300,6 +300,15 @@ def _extract_parser(subparsers):
         help="directory that the contents of install archives go into (default: os)",
     )
     subparser.add_argument(
+        "--boot-ultimate",
+        action="store_true",
+        help="make an extracted C64 OS system ready to start up from the software "
+        "IEC drive of an Ultimate 64 / Commodore 64 Ultimate: put the c64os and "
+        "c64os setup programs (from the system's c64tools) beside the system "
+        "directory, and enable the u64iec.r driver in settings/components.t; "
+        "usually given along with --ultimate",
+    )
+    subparser.add_argument(
         "--verbose", action="store_true", help="print each step as it is carried out"
     )
     subparser.set_defaults(subcmd="extract", output=os.getcwd())

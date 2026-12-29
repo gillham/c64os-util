@@ -221,3 +221,52 @@ class TestMerge(unittest.TestCase):
         archive, (warning,) = self.merge(make_update("1.0", "1.01"), patch)
         self.assertIn("#1 does not say which version", warning)
         self.assertEqual(archive.root.name, "x 1.01  <- 1.0")
+
+
+class TestUltimateBoot(unittest.TestCase):
+    def setUp(self):
+        self.components = "l/library/:memmap.o\r#r/library/:u64iec.r\r".encode(LC_CODEC)
+        self.restore = make_archive(
+            "os",
+            CarArchiveType.RESTORE,
+            {
+                "c64tools": {"c64os": b"old", "c64os setup": b"setup"},
+                "settings": {"components.t": self.components},
+            },
+        )
+
+    def test_records(self):
+        update = make_update("1.0", "1.01", c64tools={"c64os": b"new"})
+        other = make_archive(
+            "app", CarArchiveType.GENERAL, {"c64tools": {"c64os": b"not this"}}
+        )
+        programs, components = c64os.ultimate_boot_records(
+            [self.restore, update, other]
+        )
+        self.assertEqual(
+            [(record.name, record.getvalue()) for record in programs],
+            [("c64os", b"new"), ("c64os setup", b"setup")],
+        )
+        self.assertEqual(components.name, "components.t")
+        self.assertEqual(components.getvalue(), self.components.replace(b"#", b""))
+        # the archives themselves are left as they were
+        original = self.restore.root["settings"]["components.t"]
+        self.assertEqual(original.getvalue(), self.components)
+        # a driver that is enabled already stays that way
+        original.seek(0)
+        original.truncate()
+        original.write(components.getvalue())
+        _, again = c64os.ultimate_boot_records([self.restore])
+        self.assertEqual(again.getvalue(), components.getvalue())
+
+    def test_missing_parts(self):
+        scratch = make_update("1.0", "1.01", c64tools={"c64os setup": None})
+        with self.assertRaisesRegex(ValueError, "hold no os/c64tools/c64os setup$"):
+            c64os.ultimate_boot_records([self.restore, scratch])
+        with self.assertRaisesRegex(ValueError, "hold no system/c64tools/c64os, "):
+            c64os.ultimate_boot_records([self.restore], system="system")
+        components = self.restore.root["settings"]["components.t"]
+        components.seek(0)
+        components.truncate()
+        with self.assertRaisesRegex(ValueError, "does not mention r/library/:u64iec"):
+            c64os.ultimate_boot_records([self.restore])

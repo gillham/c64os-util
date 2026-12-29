@@ -122,6 +122,16 @@ and shifted letters and other special characters written as hex codes in braces
 firmware of a Commodore 64 Ultimate. SD2IEC firmware that stores files in the same
 format can use the result too.
 
+``--boot-ultimate`` goes a step further for a C64 OS system, and makes the result
+ready to start up from that drive. It puts the ``c64os`` and ``c64os setup`` programs,
+which the system holds in ``c64tools``, beside the system directory, and enables the
+``u64iec.r`` driver, which ``settings/components.t`` lists commented out (C64 OS 1.07
+or later). The option is separate from ``--ultimate``, which is only about how files
+are named. One command then turns a restore archive into a directory that the drive
+can start C64 OS from::
+
+   car extract restore.car --ultimate --boot-ultimate -o /Volumes/USB/C64OS
+
 C64 names are case sensitive, but the file systems of macOS and Windows usually are
 not. If two records in a directory differ only by case, ``extract`` warns that one
 will overwrite the other; ``--wrap`` and ``--ultimate`` keep both.

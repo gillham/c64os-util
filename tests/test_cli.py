@@ -625,6 +625,48 @@ class TestCarCLI(unittest.TestCase):
         self.assertIn(b"warning: contains an updater program", result.stdout)
         self.assertIn(b"1 warning(s), and --strict was given", result.stderr)
 
+    def test_extract_boot_ultimate(self):
+        components = "#r/library/:u64iec.r\r".encode("petscii_c64en_lc")
+        restore = self.write_archive(
+            "restore.car",
+            "os",
+            CarArchiveType.RESTORE,
+            {
+                "c64tools": {"c64os": b"start", "c64os setup": b"setup"},
+                "settings": {"components.t": components},
+            },
+        )
+        output = self.root / "stick"
+        result = self.run_car(
+            "extract", restore, "--ultimate", "--boot-ultimate", "-o", output
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["C64OS SETUP.seq", "C64OS.seq", "OS"],
+        )
+        self.assertEqual((output / "C64OS.seq").read_bytes(), b"start")
+        self.assertEqual(
+            (output / "OS" / "SETTINGS" / "COMPONENTS.T.seq").read_bytes(),
+            components[1:],
+        )
+        self.assertTrue((output / "OS" / "C64TOOLS" / "C64OS.seq").is_file())
+        # the option does not depend on how files are named
+        plain = self.root / "plain"
+        result = self.run_car("extract", restore, "--boot-ultimate", "-o", plain)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((plain / "c64os setup,seq").read_bytes(), b"setup")
+        self.assertEqual(
+            (plain / "os" / "settings" / "components.t,seq").read_bytes(),
+            components[1:],
+        )
+        self.create()
+        failed = self.root / "failed"
+        result = self.run_car("extract", self.archive, "--boot-ultimate", "-o", failed)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"cannot make the system start up", result.stderr)
+        self.assertFalse(failed.exists())
+
     def test_errors(self):
         cases = (
             (),
